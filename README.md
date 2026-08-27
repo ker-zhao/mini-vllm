@@ -22,7 +22,11 @@ Week 9 的 Model Manager/Loader 实现，用于加载和管理 HuggingFace 格�
 ### 安装依赖
 
 ```bash
-pip install torch safetensors tqdm
+# 安装基础依赖
+uv pip install torch safetensors tqdm
+
+# 安装开发依赖（可选）
+uv pip install -e ".[dev]"
 ```
 
 ### 基本使用
@@ -128,6 +132,29 @@ python mini_inference_engine/tests/test_end_to_end.py
 ✅ 所有测试通过！
 ============================================================
 ```
+
+## 代码质量检查
+
+项目配置了 Ruff 和 mypy 进行代码检查：
+
+```bash
+# 运行 linter 检查
+ruff check .
+
+# 自动修复问题
+ruff check . --fix
+
+# 格式化代码
+ruff format .
+
+# 类型检查
+mypy .
+
+# 运行所有检查（pre-commit）
+pre-commit run --all-files
+```
+
+Git commit 时会自动运行这些检查。
 
 ## 性能
 

@@ -1,23 +1,36 @@
 """测试 Qwen 模型的 forward 方法"""
 
-import sys
 from pathlib import Path
 
+import pytest
 import torch
-from mini_inference_engine.model_loader import load_model
 
-# 测试使用的模型路径
-QWEN_PATH = Path("/home/ker/code/models/Qwen2.5-1.5B-Instruct")
+from minillm import load_model
+
+# 测试使用的模型路径（使用环境变量或跳过测试）
+QWEN_PATH = Path.home() / "code" / "models" / "Qwen2.5-1.5B-Instruct"
 
 
-def test_qwen_forward_shape():
-    """测试 forward 输出形状"""
+# 使用 pytest fixture 来共享模型实例，避免重复加载
+@pytest.fixture(scope="module")
+def qwen_model():
+    """加载 Qwen 模型并在所有测试间共享"""
     if not QWEN_PATH.exists():
-        print(f"Model not found at {QWEN_PATH}, skipping test")
-        return
+        pytest.skip(f"Model not found at {QWEN_PATH}")
 
     model = load_model(str(QWEN_PATH), device="cpu")
     model.eval()
+    yield model
+
+    # 测试完成后释放内存
+    del model
+    torch.cuda.empty_cache() if torch.cuda.is_available() else None
+
+
+@pytest.mark.slow
+def test_qwen_forward_shape(qwen_model):
+    """测试 forward 输出形状"""
+    model = qwen_model
 
     batch_size = 2
     seq_length = 10
@@ -42,14 +55,10 @@ def test_qwen_forward_shape():
     print("✓ Forward shape test passed")
 
 
-def test_single_token():
+@pytest.mark.slow
+def test_single_token(qwen_model):
     """测试单个 token 推理"""
-    if not QWEN_PATH.exists():
-        print(f"Model not found at {QWEN_PATH}, skipping test")
-        return
-
-    model = load_model(str(QWEN_PATH), device="cpu")
-    model.eval()
+    model = qwen_model
     vocab_size = model.config.vocab_size
 
     input_ids = torch.tensor([[1]])  # 单个 token
@@ -66,14 +75,10 @@ def test_single_token():
     print(f"✓ Single token test passed (next token: {next_token.item()})")
 
 
-def test_different_seq_lengths():
+@pytest.mark.slow
+def test_different_seq_lengths(qwen_model):
     """测试不同序列长度"""
-    if not QWEN_PATH.exists():
-        print(f"Model not found at {QWEN_PATH}, skipping test")
-        return
-
-    model = load_model(str(QWEN_PATH), device="cpu")
-    model.eval()
+    model = qwen_model
     vocab_size = model.config.vocab_size
 
     for seq_length in [1, 5, 10, 20]:
@@ -87,14 +92,10 @@ def test_different_seq_lengths():
     print("✓ Different sequence lengths test passed")
 
 
-def test_batch_processing():
+@pytest.mark.slow
+def test_batch_processing(qwen_model):
     """测试批处理"""
-    if not QWEN_PATH.exists():
-        print(f"Model not found at {QWEN_PATH}, skipping test")
-        return
-
-    model = load_model(str(QWEN_PATH), device="cpu")
-    model.eval()
+    model = qwen_model
     vocab_size = model.config.vocab_size
     batch_size = 4
     seq_length = 8
@@ -109,14 +110,10 @@ def test_batch_processing():
     print("✓ Batch processing test passed")
 
 
-def test_simple_generation():
+@pytest.mark.slow
+def test_simple_generation(qwen_model):
     """测试简单的自回归生成"""
-    if not QWEN_PATH.exists():
-        print(f"Model not found at {QWEN_PATH}, skipping test")
-        return
-
-    model = load_model(str(QWEN_PATH), device="cpu")
-    model.eval()
+    model = qwen_model
     vocab_size = model.config.vocab_size
 
     # 从一个简单的 prompt 开始
@@ -141,14 +138,10 @@ def test_simple_generation():
     print(f"✓ Generation test passed (generated: {generated})")
 
 
-def test_with_attention_mask():
+@pytest.mark.slow
+def test_with_attention_mask(qwen_model):
     """测试带 attention_mask 的情况"""
-    if not QWEN_PATH.exists():
-        print(f"Model not found at {QWEN_PATH}, skipping test")
-        return
-
-    model = load_model(str(QWEN_PATH), device="cpu")
-    model.eval()
+    model = qwen_model
     vocab_size = model.config.vocab_size
     batch_size = 2
     seq_length = 10
@@ -167,13 +160,10 @@ def test_with_attention_mask():
     print("✓ Attention mask test passed")
 
 
-def test_rope_application():
+@pytest.mark.slow
+def test_rope_application(qwen_model):
     """测试 RoPE 应用"""
-    if not QWEN_PATH.exists():
-        print(f"Model not found at {QWEN_PATH}, skipping test")
-        return
-
-    model = load_model(str(QWEN_PATH), device="cpu")
+    model = qwen_model
 
     batch_size = 1
     num_heads = model.config.num_attention_heads
@@ -197,13 +187,10 @@ def test_rope_application():
     print("✓ RoPE application test passed")
 
 
-def test_causal_mask_generation():
+@pytest.mark.slow
+def test_causal_mask_generation(qwen_model):
     """测试因果 mask 生成"""
-    if not QWEN_PATH.exists():
-        print(f"Model not found at {QWEN_PATH}, skipping test")
-        return
-
-    model = load_model(str(QWEN_PATH), device="cpu")
+    model = qwen_model
 
     seq_length = 5
     device = torch.device("cpu")
@@ -228,23 +215,4 @@ def test_causal_mask_generation():
 
 
 if __name__ == "__main__":
-    if not QWEN_PATH.exists():
-        print(f"Error: Model not found at {QWEN_PATH}")
-        sys.exit(1)
-
-    print("=" * 60)
-    print("Testing Qwen2 Model Forward Implementation")
-    print("=" * 60)
-
-    test_qwen_forward_shape()
-    test_single_token()
-    test_different_seq_lengths()
-    test_batch_processing()
-    test_simple_generation()
-    test_with_attention_mask()
-    test_rope_application()
-    test_causal_mask_generation()
-
-    print("\n" + "=" * 60)
-    print("All tests passed! ✓")
-    print("=" * 60)
+    pytest.main([__file__, "-v"])

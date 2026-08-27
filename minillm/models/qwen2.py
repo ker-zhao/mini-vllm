@@ -3,7 +3,7 @@ from collections.abc import Generator
 
 import torch
 import torch.nn as nn
-import torch.nn.functional as F
+import torch.nn.functional
 
 from ..config.model_config import ModelConfig
 from ..utils.logger import init_logger
@@ -13,48 +13,61 @@ from .base_model import BaseModel
 logger = init_logger(__name__)
 
 
-@register_model("QWenLMHeadModel")
-class QWenLMHeadModel(BaseModel):
-    """Qwen模型（Week 9简化版，结构与Llama类似）
+@register_model("Qwen2ForCausalLM")
+class Qwen2ForCausalLM(BaseModel):
+    """Qwen2 模型实现
 
-    支持 Qwen1 (QWenLMHeadModel) 架构
+    架构类似 Llama，使用：
+    - RoPE 位置编码
+    - RMSNorm
+    - SwiGLU 激活函数
+    - Grouped-Query Attention (GQA)
     """
 
     def __init__(self, config: ModelConfig):
         super().__init__()
         self.config = config
 
-        # Qwen使用wte作为embedding的名字
-        self.wte = nn.Embedding(config.vocab_size, config.hidden_size)
+        # Embedding
+        self.model_embed_tokens = nn.Embedding(config.vocab_size, config.hidden_size)
 
-        # Transformer层
-        self.h = nn.ModuleList([self._build_layer(config) for _ in range(config.num_hidden_layers)])
+        # Transformer layers
+        self.model_layers = nn.ModuleList(
+            [self._build_layer(config) for _ in range(config.num_hidden_layers)]
+        )
 
-        self.ln_f = nn.LayerNorm(config.hidden_size, bias=not config.no_bias)
+        # Final norm (Qwen2 的 LayerNorm 没有 bias)
+        self.model_norm = nn.LayerNorm(config.hidden_size, eps=config.rms_norm_eps, bias=False)
 
-        # Qwen的lm_head
+        # LM head
         self.lm_head = nn.Linear(config.hidden_size, config.vocab_size, bias=False)
 
     def _build_layer(self, config: ModelConfig) -> nn.Module:
-        """构建单个Transformer层（简化版）"""
+        """构建单个 Transformer 层"""
         layer = nn.Module()
 
-        # Qwen的注意力层使用c_attn（合并的QKV）
-        # 我们创建一个合并的Linear来接收权重
-        layer.attn_c_attn = nn.Linear(config.hidden_size, config.hidden_size * 3, bias=True)
-        layer.attn_c_proj = nn.Linear(config.hidden_size, config.hidden_size, bias=False)
+        # Qwen2 使用分离的 Q, K, V projection
+        hidden_size = config.hidden_size
+        num_heads = config.num_attention_heads
+        num_kv_heads = getattr(config, "num_key_value_heads", num_heads)
+        head_dim = hidden_size // num_heads
 
-        # Qwen的FFN层
-        layer.mlp_w1 = nn.Linear(config.hidden_size, config.intermediate_size // 2, bias=False)
-        layer.mlp_w2 = nn.Linear(config.hidden_size, config.intermediate_size // 2, bias=False)
-        layer.mlp_c_proj = nn.Linear(config.intermediate_size // 2, config.hidden_size, bias=False)
+        # Attention
+        layer.self_attn_q_proj = nn.Linear(hidden_size, num_heads * head_dim, bias=True)
+        layer.self_attn_k_proj = nn.Linear(hidden_size, num_kv_heads * head_dim, bias=True)
+        layer.self_attn_v_proj = nn.Linear(hidden_size, num_kv_heads * head_dim, bias=True)
+        layer.self_attn_o_proj = nn.Linear(num_heads * head_dim, hidden_size, bias=False)
 
-        # LayerNorm (注意：Qwen的LayerNorm没有bias)
-        layer.ln_1 = nn.LayerNorm(
-            config.hidden_size, eps=config.rms_norm_eps, bias=not config.no_bias
-        )
-        layer.ln_2 = nn.LayerNorm(
-            config.hidden_size, eps=config.rms_norm_eps, bias=not config.no_bias
+        # MLP (SwiGLU)
+        intermediate_size = config.intermediate_size
+        layer.mlp_gate_proj = nn.Linear(hidden_size, intermediate_size, bias=False)
+        layer.mlp_up_proj = nn.Linear(hidden_size, intermediate_size, bias=False)
+        layer.mlp_down_proj = nn.Linear(intermediate_size, hidden_size, bias=False)
+
+        # Layer norms (Qwen2 的 LayerNorm 没有 bias)
+        layer.input_layernorm = nn.LayerNorm(hidden_size, eps=config.rms_norm_eps, bias=False)
+        layer.post_attention_layernorm = nn.LayerNorm(
+            hidden_size, eps=config.rms_norm_eps, bias=False
         )
 
         return layer
@@ -64,13 +77,17 @@ class QWenLMHeadModel(BaseModel):
     ) -> set[str]:
         """加载权重"""
         loaded_params = set()
+        embed_tokens_weight = None
 
         for hf_name, tensor in weights_iterator:
+            # 保存 embed_tokens 权重用于可能的权重共享
+            if hf_name == "model.embed_tokens.weight":
+                embed_tokens_weight = tensor
+
             # 处理权重名称映射
             our_name = self._map_weight_name(hf_name)
 
             if our_name is None:
-                # 跳过不需要的权重
                 continue
 
             # 获取对应的参数
@@ -92,25 +109,28 @@ class QWenLMHeadModel(BaseModel):
             param.data.copy_(tensor)
             loaded_params.add(our_name)
 
+        # 处理权重共享：如果 lm_head 没有加载且 tie_word_embeddings=True
+        if "lm_head.weight" not in loaded_params and embed_tokens_weight is not None:
+            tie_embeddings = getattr(self.config, "tie_word_embeddings", False)
+            if tie_embeddings:
+                logger.info("Tying lm_head.weight with model_embed_tokens.weight")
+                self.lm_head.weight = self.model_embed_tokens.weight
+                loaded_params.add("lm_head.weight")
+
         return loaded_params
 
     def _map_weight_name(self, hf_name: str) -> str:
-        """HuggingFace权重名 → 我们的参数名"""
-        # Qwen的权重名称映射
-        # transformer.wte.weight -> wte.weight
-        # transformer.h.0.attn.c_attn.weight -> h.0.attn_c_attn.weight
-        # transformer.ln_f.weight -> ln_f.weight
+        """HuggingFace 权重名 → 我们的参数名"""
+        # Qwen2 使用 "model." 前缀
+        # model.embed_tokens.weight -> model_embed_tokens.weight
+        # model.layers.0.self_attn.q_proj.weight -> model_layers.0.self_attn_q_proj.weight
 
-        if hf_name.startswith("transformer."):
-            hf_name = hf_name[12:]  # 去掉 "transformer." 前缀
-
-        # 直接映射，使用下划线连接
         name = hf_name
-        name = name.replace("attn.c_attn", "attn_c_attn")
-        name = name.replace("attn.c_proj", "attn_c_proj")
-        name = name.replace("mlp.w1", "mlp_w1")
-        name = name.replace("mlp.w2", "mlp_w2")
-        return name.replace("mlp.c_proj", "mlp_c_proj")
+        name = name.replace("model.embed_tokens", "model_embed_tokens")
+        name = name.replace("model.layers", "model_layers")
+        name = name.replace("model.norm", "model_norm")
+        name = name.replace(".self_attn.", ".self_attn_")
+        return name.replace(".mlp.", ".mlp_")
 
     def _get_parameter_by_name(self, name: str) -> nn.Parameter:
         """根据名称获取参数"""
@@ -143,7 +163,7 @@ class QWenLMHeadModel(BaseModel):
         device = input_ids.device
 
         # 1. Embedding
-        hidden_states = self.wte(input_ids)
+        hidden_states = self.model_embed_tokens(input_ids)
 
         # 2. 生成 position_ids (如果未提供)
         if position_ids is None:
@@ -155,34 +175,25 @@ class QWenLMHeadModel(BaseModel):
 
         # 4. 处理 attention_mask (如果提供)
         if attention_mask is not None:
-            # 转换为 4D: [batch, 1, 1, seq]
             attention_mask = attention_mask[:, None, None, :]
             attention_mask = (1.0 - attention_mask) * torch.finfo(hidden_states.dtype).min
-            # 合并到 causal_mask
             causal_mask = causal_mask + attention_mask
 
         # 5. 通过所有层
-        for layer in self.h:
+        for layer in self.model_layers:
             hidden_states = self._layer_forward(layer, hidden_states, causal_mask, position_ids)
 
         # 6. 最后的 LayerNorm
-        hidden_states = self.ln_f(hidden_states)
+        hidden_states = self.model_norm(hidden_states)
 
         # 7. LM head
         return self.lm_head(hidden_states)
 
     def _make_causal_mask(self, seq_length: int, device: torch.device) -> torch.Tensor:
-        """
-        生成因果注意力mask
-
-        Returns:
-            mask: [1, 1, seq_length, seq_length]
-                  上三角为 -inf，对角线及下方为 0
-        """
+        """生成因果注意力 mask"""
         mask = torch.triu(
             torch.full((seq_length, seq_length), float("-inf"), device=device), diagonal=1
         )
-        # 扩展为 4D: [1, 1, seq, seq]
         return mask.unsqueeze(0).unsqueeze(0)
 
     def _layer_forward(
@@ -192,26 +203,16 @@ class QWenLMHeadModel(BaseModel):
         attention_mask: torch.Tensor,
         position_ids: torch.Tensor,
     ) -> torch.Tensor:
-        """
-        单个 Transformer 层的前向传播
-
-        结构:
-        1. residual = hidden_states
-        2. hidden_states = ln_1(hidden_states)
-        3. hidden_states = attention(hidden_states) + residual
-        4. residual = hidden_states
-        5. hidden_states = ln_2(hidden_states)
-        6. hidden_states = mlp(hidden_states) + residual
-        """
-        # Attention部分
+        """单个 Transformer 层的前向传播"""
+        # Attention 部分
         residual = hidden_states
-        hidden_states = layer.ln_1(hidden_states)
+        hidden_states = layer.input_layernorm(hidden_states)
         hidden_states = self._attention_forward(layer, hidden_states, attention_mask, position_ids)
         hidden_states = hidden_states + residual
 
-        # MLP部分
+        # MLP 部分
         residual = hidden_states
-        hidden_states = layer.ln_2(hidden_states)
+        hidden_states = layer.post_attention_layernorm(hidden_states)
         hidden_states = self._mlp_forward(layer, hidden_states)
         return hidden_states + residual
 
@@ -222,42 +223,30 @@ class QWenLMHeadModel(BaseModel):
         attention_mask: torch.Tensor,
         position_ids: torch.Tensor,
     ) -> torch.Tensor:
-        """
-        Qwen 的 Attention 前向传播
-
-        Steps:
-        1. 通过 c_attn 获取 QKV (已合并)
-        2. 拆分为 Q, K, V
-        3. Reshape 为 multi-head 格式
-        4. 应用 RoPE 到 Q, K
-        5. 计算 attention scores
-        6. 应用 causal mask
-        7. Softmax
-        8. 乘以 V
-        9. 通过 c_proj 输出
-        """
+        """Qwen2 的 Attention 前向传播（支持 GQA）"""
         batch_size, seq_length, hidden_size = hidden_states.shape
         num_heads = self.config.num_attention_heads
+        num_kv_heads = getattr(self.config, "num_key_value_heads", num_heads)
         head_dim = hidden_size // num_heads
 
-        # 1. 获取 QKV (合并的)
-        qkv = layer.attn_c_attn(hidden_states)  # [batch, seq, 3*hidden_size]
+        # 1. 获取 Q, K, V
+        q = layer.self_attn_q_proj(hidden_states)
+        k = layer.self_attn_k_proj(hidden_states)
+        v = layer.self_attn_v_proj(hidden_states)
 
-        # 2. 拆分为 Q, K, V
-        q, k, v = qkv.split(hidden_size, dim=-1)
+        # 2. Reshape 为 multi-head 格式
+        q = q.view(batch_size, seq_length, num_heads, head_dim).transpose(1, 2)
+        k = k.view(batch_size, seq_length, num_kv_heads, head_dim).transpose(1, 2)
+        v = v.view(batch_size, seq_length, num_kv_heads, head_dim).transpose(1, 2)
 
-        # 3. Reshape 为 multi-head 格式
-        q = q.view(batch_size, seq_length, num_heads, head_dim)
-        k = k.view(batch_size, seq_length, num_heads, head_dim)
-        v = v.view(batch_size, seq_length, num_heads, head_dim)
-
-        # 转置为 [batch, num_heads, seq, head_dim]
-        q = q.transpose(1, 2)
-        k = k.transpose(1, 2)
-        v = v.transpose(1, 2)
-
-        # 4. 应用 RoPE
+        # 3. 应用 RoPE
         q, k = self._apply_rotary_pos_emb(q, k, position_ids)
+
+        # 4. GQA: 如果 num_kv_heads < num_heads，需要重复 K, V
+        if num_kv_heads != num_heads:
+            num_repeats = num_heads // num_kv_heads
+            k = k.repeat_interleave(num_repeats, dim=1)
+            v = v.repeat_interleave(num_repeats, dim=1)
 
         # 5. 计算 attention scores
         scores = torch.matmul(q, k.transpose(-2, -1)) / math.sqrt(head_dim)
@@ -266,7 +255,7 @@ class QWenLMHeadModel(BaseModel):
         scores = scores + attention_mask
 
         # 7. Softmax
-        attn_weights = F.softmax(scores, dim=-1, dtype=torch.float32).to(q.dtype)
+        attn_weights = torch.nn.functional.softmax(scores, dim=-1, dtype=torch.float32).to(q.dtype)
 
         # 8. 乘以 V
         output = torch.matmul(attn_weights, v)
@@ -275,51 +264,35 @@ class QWenLMHeadModel(BaseModel):
         output = output.transpose(1, 2).contiguous()
         output = output.view(batch_size, seq_length, hidden_size)
 
-        # 10. 通过 c_proj
-        return layer.attn_c_proj(output)
+        # 10. 通过 o_proj
+        return layer.self_attn_o_proj(output)
 
     def _apply_rotary_pos_emb(
         self, q: torch.Tensor, k: torch.Tensor, position_ids: torch.Tensor
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        """
-        应用 RoPE 位置编码
-
-        Args:
-            q: [batch, num_heads, seq_len, head_dim]
-            k: [batch, num_heads, seq_len, head_dim]
-            position_ids: [batch, seq_len]
-
-        Returns:
-            q, k with RoPE applied
-        """
+        """应用 RoPE 位置编码"""
         batch_size, num_heads, seq_length, head_dim = q.shape
         device = q.device
         dtype = q.dtype
 
         # 获取 RoPE 参数
-        rope_theta = getattr(self.config, "rotary_emb_base", 10000.0)
+        rope_theta = getattr(self.config, "rope_theta", 10000.0)
 
         # 1. 计算频率
-        # freqs: [head_dim // 2]
         inv_freq = 1.0 / (
             rope_theta
             ** (torch.arange(0, head_dim, 2, device=device, dtype=torch.float32) / head_dim)
         )
 
         # 2. 生成 position encodings
-        # position_ids: [batch, seq_len] -> [batch, seq_len, 1]
-        # inv_freq: [head_dim // 2] -> [1, 1, head_dim // 2]
-        # freqs: [batch, seq_len, head_dim // 2]
         freqs = torch.einsum("bi,j->bij", position_ids.float(), inv_freq)
 
         # 3. 生成 cos 和 sin
-        # emb: [batch, seq_len, head_dim]
         emb = torch.cat([freqs, freqs], dim=-1)
         cos = emb.cos().to(dtype)
         sin = emb.sin().to(dtype)
 
         # 扩展维度以匹配 q, k
-        # [batch, 1, seq_len, head_dim]
         cos = cos.unsqueeze(1)
         sin = sin.unsqueeze(1)
 
@@ -330,27 +303,18 @@ class QWenLMHeadModel(BaseModel):
         return q_embed, k_embed
 
     def _rotate_half(self, x: torch.Tensor) -> torch.Tensor:
-        """
-        旋转张量的一半维度
-
-        Args:
-            x: [..., head_dim]
-
-        Returns:
-            rotated x
-        """
+        """旋转张量的一半维度"""
         x1, x2 = x[..., : x.shape[-1] // 2], x[..., x.shape[-1] // 2 :]
         return torch.cat([-x2, x1], dim=-1)
 
     def _mlp_forward(self, layer: nn.Module, hidden_states: torch.Tensor) -> torch.Tensor:
         """
-        Qwen 的 MLP 前向传播
+        Qwen2 的 MLP 前向传播（SwiGLU）
 
-        Qwen 使用 SwiGLU:
-        gate = w1(x)
-        up = w2(x)
-        output = c_proj(silu(gate) * up)
+        gate = gate_proj(x)
+        up = up_proj(x)
+        output = down_proj(silu(gate) * up)
         """
-        gate = layer.mlp_w1(hidden_states)
-        up = layer.mlp_w2(hidden_states)
-        return layer.mlp_c_proj(F.silu(gate) * up)
+        gate = layer.mlp_gate_proj(hidden_states)
+        up = layer.mlp_up_proj(hidden_states)
+        return layer.mlp_down_proj(torch.nn.functional.silu(gate) * up)

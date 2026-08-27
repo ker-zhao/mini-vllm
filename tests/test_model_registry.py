@@ -1,18 +1,10 @@
-#!/usr/bin/env python3
 """
 测试 model registry 模块
 """
 
-import sys
-
-sys.path.insert(0, "/home/ker/code/Learn_AI_Infra")
-
 import torch.nn as nn
-from mini_inference_engine.models import (
-    get_model_class,
-    list_supported_architectures,
-    register_model,
-)
+
+from minillm.models import get_model_class, list_supported_architectures, register_model
 
 
 def test_list_architectures():
@@ -85,30 +77,7 @@ def test_duplicate_registration():
         print(f"  ✅ 重复注册正确抛出异常: {str(e)}")
 
 
-def main():
-    print("=" * 60)
-    print("model_registry 单元测试")
-    print("=" * 60)
-
-    try:
-        test_list_architectures()
-        test_get_model_class()
-        test_get_unsupported_architecture()
-        test_register_new_model()
-        test_duplicate_registration()
-
-        print("\n" + "=" * 60)
-        print("✅ 所有测试通过！")
-        print("=" * 60)
-    except Exception as e:
-        print("\n" + "=" * 60)
-        print(f"❌ 测试失败: {e}")
-        print("=" * 60)
-        import traceback
-
-        traceback.print_exc()
-        sys.exit(1)
-
-
 if __name__ == "__main__":
-    main()
+    import pytest
+
+    pytest.main([__file__, "-v"])

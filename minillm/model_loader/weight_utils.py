@@ -66,7 +66,7 @@ def safetensors_weights_iterator(
 
     for file_path in file_iter:
         with safe_open(file_path, framework="pt", device="cpu") as f:
-            for key in f:
+            for key in f.keys():  # noqa: SIM118 - safe_open object is not iterable, .keys() is required
                 tensor = f.get_tensor(key)
                 yield (key, tensor)
 

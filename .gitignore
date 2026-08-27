@@ -2,5 +2,6 @@
 .vscode
 .venv
 *.pyc
+__pycache__/
 
 *.pth
