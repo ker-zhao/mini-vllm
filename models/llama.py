@@ -1,13 +1,15 @@
+from collections.abc import Generator
+
 import torch
 import torch.nn as nn
-from typing import Set, Generator, Tuple
 
-from . import register_model
-from .base_model import BaseModel
 from ..config.model_config import ModelConfig
 from ..utils.logger import init_logger
+from . import register_model
+from .base_model import BaseModel
 
 logger = init_logger(__name__)
+
 
 @register_model("LlamaForCausalLM")
 class LlamaForCausalLM(BaseModel):
@@ -18,24 +20,16 @@ class LlamaForCausalLM(BaseModel):
         self.config = config
 
         # Week 9: 只定义参数，不实现完整forward
-        self.embed_tokens = nn.Embedding(
-            config.vocab_size,
-            config.hidden_size
-        )
+        self.embed_tokens = nn.Embedding(config.vocab_size, config.hidden_size)
 
         # 简化：用ModuleList占位
-        self.layers = nn.ModuleList([
-            self._build_layer(config)
-            for _ in range(config.num_hidden_layers)
-        ])
+        self.layers = nn.ModuleList(
+            [self._build_layer(config) for _ in range(config.num_hidden_layers)]
+        )
 
         self.norm = nn.LayerNorm(config.hidden_size)
 
-        self.lm_head = nn.Linear(
-            config.hidden_size,
-            config.vocab_size,
-            bias=False
-        )
+        self.lm_head = nn.Linear(config.hidden_size, config.vocab_size, bias=False)
 
     def _build_layer(self, config: ModelConfig) -> nn.Module:
         """构建单个Transformer层（简化版）"""
@@ -60,9 +54,8 @@ class LlamaForCausalLM(BaseModel):
         return layer
 
     def load_weights(
-        self,
-        weights_iterator: Generator[Tuple[str, torch.Tensor], None, None]
-    ) -> Set[str]:
+        self, weights_iterator: Generator[tuple[str, torch.Tensor], None, None]
+    ) -> set[str]:
         """加载权重"""
         loaded_params = set()
 
@@ -84,8 +77,7 @@ class LlamaForCausalLM(BaseModel):
             # 检查形状
             if param.shape != tensor.shape:
                 raise ValueError(
-                    f"Shape mismatch for {our_name}: "
-                    f"expected {param.shape}, got {tensor.shape}"
+                    f"Shape mismatch for {our_name}: expected {param.shape}, got {tensor.shape}"
                 )
 
             # 复制权重
@@ -108,9 +100,7 @@ class LlamaForCausalLM(BaseModel):
         name = name.replace("self_attn.o_proj", "self_attn_o_proj")
         name = name.replace("mlp.gate_proj", "mlp_gate_proj")
         name = name.replace("mlp.up_proj", "mlp_up_proj")
-        name = name.replace("mlp.down_proj", "mlp_down_proj")
-
-        return name
+        return name.replace("mlp.down_proj", "mlp_down_proj")
 
     def _get_parameter_by_name(self, name: str) -> nn.Parameter:
         """根据名称获取参数"""
@@ -118,12 +108,9 @@ class LlamaForCausalLM(BaseModel):
 
         obj = self
         for part in parts:
-            if part.isdigit():
-                obj = obj[int(part)]
-            else:
-                obj = getattr(obj, part)
+            obj = obj[int(part)] if part.isdigit() else getattr(obj, part)
 
-        return obj
+        return obj  # type: ignore[return-value]
 
     def forward(self, input_ids: torch.Tensor, **kwargs) -> torch.Tensor:
         """前向传播（Week 9 Day 1暂不实现）"""

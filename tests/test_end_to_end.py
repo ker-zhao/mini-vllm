@@ -2,13 +2,14 @@
 """
 端到端测试脚本：测试Model Loader是否能正常工作
 """
+
 import sys
-import os
 
 # 添加项目路径
-sys.path.insert(0, '/home/ker/code/Learn_AI_Infra')
+sys.path.insert(0, "/home/ker/code/Learn_AI_Infra")
 
 from mini_inference_engine.model_loader import load_model
+
 
 def main():
     print("=" * 60)
@@ -30,22 +31,22 @@ def main():
 
         # 验证参数数量
         total_params = sum(p.numel() for p in model.parameters())
-        print(f"\n4. 参数统计:")
-        print(f"   总参数量: {total_params:,} ({total_params/1e9:.2f}B)")
+        print("\n4. 参数统计:")
+        print(f"   总参数量: {total_params:,} ({total_params / 1e9:.2f}B)")
 
         # 验证权重已加载（不是全零）
         # 根据模型类型选择不同的属性名
-        if hasattr(model, 'embed_tokens'):
+        if hasattr(model, "embed_tokens"):
             embed_sum = model.embed_tokens.weight.sum().item()
             embed_name = "embed_tokens"
-        elif hasattr(model, 'wte'):
+        elif hasattr(model, "wte"):
             embed_sum = model.wte.weight.sum().item()
             embed_name = "wte"
         else:
             embed_sum = 0
             embed_name = "unknown"
 
-        print(f"\n5. 权重验证:")
+        print("\n5. 权重验证:")
         print(f"   {embed_name}权重和: {embed_sum:.4f}")
 
         if abs(embed_sum) < 1e-6:
@@ -54,19 +55,19 @@ def main():
             print("   ✅ 权重已正确加载")
 
         # 检查第一层的权重
-        if hasattr(model, 'layers'):
+        if hasattr(model, "layers"):
             first_layer = model.layers[0]
-        elif hasattr(model, 'h'):
+        elif hasattr(model, "h"):
             first_layer = model.h[0]
         else:
             first_layer = None
 
         if first_layer:
             # 尝试不同的权重名称
-            if hasattr(first_layer, 'self_attn_q_proj'):
+            if hasattr(first_layer, "self_attn_q_proj"):
                 first_layer_weight = first_layer.self_attn_q_proj.weight.sum().item()
                 layer_name = "self_attn_q_proj"
-            elif hasattr(first_layer, 'attn_c_attn'):
+            elif hasattr(first_layer, "attn_c_attn"):
                 first_layer_weight = first_layer.attn_c_attn.weight.sum().item()
                 layer_name = "attn_c_attn"
             else:
@@ -83,8 +84,10 @@ def main():
         print(f"❌ 测试失败: {e}")
         print("=" * 60)
         import traceback
+
         traceback.print_exc()
         sys.exit(1)
+
 
 if __name__ == "__main__":
     main()

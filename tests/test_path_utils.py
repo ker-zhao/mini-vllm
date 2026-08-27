@@ -2,13 +2,15 @@
 """
 测试 path_utils 模块
 """
-import sys
-import os
-import tempfile
 
-sys.path.insert(0, '/home/ker/code/Learn_AI_Infra')
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, "/home/ker/code/Learn_AI_Infra")
 
 from mini_inference_engine.utils.path_utils import resolve_model_path, validate_model_directory
+
 
 def test_resolve_local_path():
     """测试本地路径解析"""
@@ -24,8 +26,9 @@ def test_resolve_local_path():
     with tempfile.TemporaryDirectory() as tmpdir:
         test_path = tmpdir
         resolved = resolve_model_path(test_path)
-        assert os.path.isabs(resolved)
+        assert Path(resolved).is_absolute()
         print(f"  ✅ 临时目录路径解析正确: {resolved}")
+
 
 def test_resolve_invalid_path():
     """测试无效路径"""
@@ -33,9 +36,10 @@ def test_resolve_invalid_path():
 
     try:
         resolve_model_path("non_existent_model")
-        assert False, "应该抛出异常"
+        raise AssertionError("应该抛出异常")
     except ValueError as e:
         print(f"  ✅ 正确抛出异常: {str(e)[:50]}...")
+
 
 def test_validate_model_directory():
     """测试模型目录验证"""
@@ -45,7 +49,7 @@ def test_validate_model_directory():
     path = "/home/ker/.cache/huggingface/hub/models--Qwen--Qwen-1_8B/snapshots/fa6e214ccbbc6a55235c26ef406355b6bfdf5eed"
     is_valid, error_msg = validate_model_directory(path)
     assert is_valid
-    print(f"  ✅ 有效的模型目录验证通过")
+    print("  ✅ 有效的模型目录验证通过")
 
     # 测试无效的目录（缺少config.json）
     with tempfile.TemporaryDirectory() as tmpdir:
@@ -53,6 +57,7 @@ def test_validate_model_directory():
         assert not is_valid
         assert "config.json" in error_msg
         print(f"  ✅ 缺少config.json的目录正确识别: {error_msg}")
+
 
 def main():
     print("=" * 60)
@@ -72,8 +77,10 @@ def main():
         print(f"❌ 测试失败: {e}")
         print("=" * 60)
         import traceback
+
         traceback.print_exc()
         sys.exit(1)
+
 
 if __name__ == "__main__":
     main()

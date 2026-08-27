@@ -1,15 +1,17 @@
+import math
+from collections.abc import Generator
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-import math
-from typing import Set, Generator, Tuple, Optional
 
-from . import register_model
-from .base_model import BaseModel
 from ..config.model_config import ModelConfig
 from ..utils.logger import init_logger
+from . import register_model
+from .base_model import BaseModel
 
 logger = init_logger(__name__)
+
 
 @register_model("Qwen2ForCausalLM")
 class Qwen2ForCausalLM(BaseModel):
@@ -27,26 +29,18 @@ class Qwen2ForCausalLM(BaseModel):
         self.config = config
 
         # Embedding
-        self.model_embed_tokens = nn.Embedding(
-            config.vocab_size,
-            config.hidden_size
-        )
+        self.model_embed_tokens = nn.Embedding(config.vocab_size, config.hidden_size)
 
         # Transformer layers
-        self.model_layers = nn.ModuleList([
-            self._build_layer(config)
-            for _ in range(config.num_hidden_layers)
-        ])
+        self.model_layers = nn.ModuleList(
+            [self._build_layer(config) for _ in range(config.num_hidden_layers)]
+        )
 
         # Final norm (Qwen2 的 LayerNorm 没有 bias)
         self.model_norm = nn.LayerNorm(config.hidden_size, eps=config.rms_norm_eps, bias=False)
 
         # LM head
-        self.lm_head = nn.Linear(
-            config.hidden_size,
-            config.vocab_size,
-            bias=False
-        )
+        self.lm_head = nn.Linear(config.hidden_size, config.vocab_size, bias=False)
 
     def _build_layer(self, config: ModelConfig) -> nn.Module:
         """构建单个 Transformer 层"""
@@ -55,7 +49,7 @@ class Qwen2ForCausalLM(BaseModel):
         # Qwen2 使用分离的 Q, K, V projection
         hidden_size = config.hidden_size
         num_heads = config.num_attention_heads
-        num_kv_heads = getattr(config, 'num_key_value_heads', num_heads)
+        num_kv_heads = getattr(config, "num_key_value_heads", num_heads)
         head_dim = hidden_size // num_heads
 
         # Attention
@@ -72,14 +66,15 @@ class Qwen2ForCausalLM(BaseModel):
 
         # Layer norms (Qwen2 的 LayerNorm 没有 bias)
         layer.input_layernorm = nn.LayerNorm(hidden_size, eps=config.rms_norm_eps, bias=False)
-        layer.post_attention_layernorm = nn.LayerNorm(hidden_size, eps=config.rms_norm_eps, bias=False)
+        layer.post_attention_layernorm = nn.LayerNorm(
+            hidden_size, eps=config.rms_norm_eps, bias=False
+        )
 
         return layer
 
     def load_weights(
-        self,
-        weights_iterator: Generator[Tuple[str, torch.Tensor], None, None]
-    ) -> Set[str]:
+        self, weights_iterator: Generator[tuple[str, torch.Tensor], None, None]
+    ) -> set[str]:
         """加载权重"""
         loaded_params = set()
         embed_tokens_weight = None
@@ -98,7 +93,7 @@ class Qwen2ForCausalLM(BaseModel):
             # 获取对应的参数
             try:
                 param = self._get_parameter_by_name(our_name)
-            except (AttributeError, KeyError) as e:
+            except (AttributeError, KeyError):
                 logger.warning(f"Parameter not found: {our_name} (from {hf_name})")
                 continue
 
@@ -116,7 +111,7 @@ class Qwen2ForCausalLM(BaseModel):
 
         # 处理权重共享：如果 lm_head 没有加载且 tie_word_embeddings=True
         if "lm_head.weight" not in loaded_params and embed_tokens_weight is not None:
-            tie_embeddings = getattr(self.config, 'tie_word_embeddings', False)
+            tie_embeddings = getattr(self.config, "tie_word_embeddings", False)
             if tie_embeddings:
                 logger.info("Tying lm_head.weight with model_embed_tokens.weight")
                 self.lm_head.weight = self.model_embed_tokens.weight
@@ -135,9 +130,7 @@ class Qwen2ForCausalLM(BaseModel):
         name = name.replace("model.layers", "model_layers")
         name = name.replace("model.norm", "model_norm")
         name = name.replace(".self_attn.", ".self_attn_")
-        name = name.replace(".mlp.", ".mlp_")
-
-        return name
+        return name.replace(".mlp.", ".mlp_")
 
     def _get_parameter_by_name(self, name: str) -> nn.Parameter:
         """根据名称获取参数"""
@@ -145,18 +138,15 @@ class Qwen2ForCausalLM(BaseModel):
 
         obj = self
         for part in parts:
-            if part.isdigit():
-                obj = obj[int(part)]
-            else:
-                obj = getattr(obj, part)
+            obj = obj[int(part)] if part.isdigit() else getattr(obj, part)
 
-        return obj
+        return obj  # type: ignore[return-value]
 
     def forward(
         self,
         input_ids: torch.Tensor,
-        attention_mask: Optional[torch.Tensor] = None,
-        position_ids: Optional[torch.Tensor] = None
+        attention_mask: torch.Tensor | None = None,
+        position_ids: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """
         完整的前向传播
@@ -197,15 +187,12 @@ class Qwen2ForCausalLM(BaseModel):
         hidden_states = self.model_norm(hidden_states)
 
         # 7. LM head
-        logits = self.lm_head(hidden_states)
-
-        return logits
+        return self.lm_head(hidden_states)
 
     def _make_causal_mask(self, seq_length: int, device: torch.device) -> torch.Tensor:
         """生成因果注意力 mask"""
         mask = torch.triu(
-            torch.full((seq_length, seq_length), float('-inf'), device=device),
-            diagonal=1
+            torch.full((seq_length, seq_length), float("-inf"), device=device), diagonal=1
         )
         return mask.unsqueeze(0).unsqueeze(0)
 
@@ -214,7 +201,7 @@ class Qwen2ForCausalLM(BaseModel):
         layer: nn.Module,
         hidden_states: torch.Tensor,
         attention_mask: torch.Tensor,
-        position_ids: torch.Tensor
+        position_ids: torch.Tensor,
     ) -> torch.Tensor:
         """单个 Transformer 层的前向传播"""
         # Attention 部分
@@ -227,21 +214,19 @@ class Qwen2ForCausalLM(BaseModel):
         residual = hidden_states
         hidden_states = layer.post_attention_layernorm(hidden_states)
         hidden_states = self._mlp_forward(layer, hidden_states)
-        hidden_states = hidden_states + residual
-
-        return hidden_states
+        return hidden_states + residual
 
     def _attention_forward(
         self,
         layer: nn.Module,
         hidden_states: torch.Tensor,
         attention_mask: torch.Tensor,
-        position_ids: torch.Tensor
+        position_ids: torch.Tensor,
     ) -> torch.Tensor:
         """Qwen2 的 Attention 前向传播（支持 GQA）"""
         batch_size, seq_length, hidden_size = hidden_states.shape
         num_heads = self.config.num_attention_heads
-        num_kv_heads = getattr(self.config, 'num_key_value_heads', num_heads)
+        num_kv_heads = getattr(self.config, "num_key_value_heads", num_heads)
         head_dim = hidden_size // num_heads
 
         # 1. 获取 Q, K, V
@@ -280,29 +265,27 @@ class Qwen2ForCausalLM(BaseModel):
         output = output.view(batch_size, seq_length, hidden_size)
 
         # 10. 通过 o_proj
-        output = layer.self_attn_o_proj(output)
-
-        return output
+        return layer.self_attn_o_proj(output)
 
     def _apply_rotary_pos_emb(
-        self,
-        q: torch.Tensor,
-        k: torch.Tensor,
-        position_ids: torch.Tensor
-    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        self, q: torch.Tensor, k: torch.Tensor, position_ids: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         """应用 RoPE 位置编码"""
         batch_size, num_heads, seq_length, head_dim = q.shape
         device = q.device
         dtype = q.dtype
 
         # 获取 RoPE 参数
-        rope_theta = getattr(self.config, 'rope_theta', 10000.0)
+        rope_theta = getattr(self.config, "rope_theta", 10000.0)
 
         # 1. 计算频率
-        inv_freq = 1.0 / (rope_theta ** (torch.arange(0, head_dim, 2, device=device, dtype=torch.float32) / head_dim))
+        inv_freq = 1.0 / (
+            rope_theta
+            ** (torch.arange(0, head_dim, 2, device=device, dtype=torch.float32) / head_dim)
+        )
 
         # 2. 生成 position encodings
-        freqs = torch.einsum('bi,j->bij', position_ids.float(), inv_freq)
+        freqs = torch.einsum("bi,j->bij", position_ids.float(), inv_freq)
 
         # 3. 生成 cos 和 sin
         emb = torch.cat([freqs, freqs], dim=-1)
@@ -321,14 +304,10 @@ class Qwen2ForCausalLM(BaseModel):
 
     def _rotate_half(self, x: torch.Tensor) -> torch.Tensor:
         """旋转张量的一半维度"""
-        x1, x2 = x[..., :x.shape[-1] // 2], x[..., x.shape[-1] // 2:]
+        x1, x2 = x[..., : x.shape[-1] // 2], x[..., x.shape[-1] // 2 :]
         return torch.cat([-x2, x1], dim=-1)
 
-    def _mlp_forward(
-        self,
-        layer: nn.Module,
-        hidden_states: torch.Tensor
-    ) -> torch.Tensor:
+    def _mlp_forward(self, layer: nn.Module, hidden_states: torch.Tensor) -> torch.Tensor:
         """
         Qwen2 的 MLP 前向传播（SwiGLU）
 
@@ -338,5 +317,4 @@ class Qwen2ForCausalLM(BaseModel):
         """
         gate = layer.mlp_gate_proj(hidden_states)
         up = layer.mlp_up_proj(hidden_states)
-        output = layer.mlp_down_proj(F.silu(gate) * up)
-        return output
+        return layer.mlp_down_proj(F.silu(gate) * up)

@@ -1,7 +1,7 @@
 # Week 9 Model Loader - 交接清单
 
-> **交接日期**: 2026-08-26  
-> **状态**: ✅ 完成  
+> **交接日期**: 2026-08-26
+> **状态**: ✅ 完成
 > **下一步**: Week 10 推理引擎
 
 ---
@@ -219,10 +219,10 @@ from mini_inference_engine.model_loader import load_model
 
 model = load_model(
     "/home/ker/.cache/huggingface/hub/models--Qwen--Qwen-1_8B/snapshots/fa6e214ccbbc6a55235c26ef406355b6bfdf5eed",
-    device="cpu"
+    device="cpu",
 )
 
-print(f"参数量: {sum(p.numel() for p in model.parameters())/1e9:.2f}B")
+print(f"参数量: {sum(p.numel() for p in model.parameters()) / 1e9:.2f}B")
 ```
 
 ---
@@ -271,7 +271,7 @@ print(f"参数量: {sum(p.numel() for p in model.parameters())/1e9:.2f}B")
 
 ### 已知限制
 
-1. **Week 9 简化版**: 
+1. **Week 9 简化版**:
    - forward 方法未完整实现
    - 不支持 HF Hub 自动下载
    - 未实现 QKV 融合优化
@@ -320,8 +320,8 @@ print(f"参数量: {sum(p.numel() for p in model.parameters())/1e9:.2f}B")
 
 ## 📞 联系方式
 
-**项目负责人**: ker  
-**完成日期**: 2026-08-26  
+**项目负责人**: ker
+**完成日期**: 2026-08-26
 **项目位置**: `/home/ker/code/Learn_AI_Infra/mini_inference_engine/`
 
 ---

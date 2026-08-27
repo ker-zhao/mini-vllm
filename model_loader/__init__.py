@@ -1,6 +1,13 @@
 from .base_loader import BaseModelLoader
 from .default_loader import DefaultModelLoader
-from .exceptions import *
+from .exceptions import (
+    ArchitectureNotSupportedError,
+    ConfigurationError,
+    ModelLoaderError,
+    ModelNotFoundError,
+    WeightLoadingError,
+)
+
 
 def get_model_loader(loader_type: str = "default", **kwargs) -> BaseModelLoader:
     """
@@ -15,8 +22,8 @@ def get_model_loader(loader_type: str = "default", **kwargs) -> BaseModelLoader:
     """
     if loader_type == "default":
         return DefaultModelLoader(**kwargs)
-    else:
-        raise ValueError(f"Unknown loader type: {loader_type}")
+    raise ValueError(f"Unknown loader type: {loader_type}")
+
 
 def load_model(model_path: str, device: str = "cuda", **kwargs):
     """
@@ -32,6 +39,7 @@ def load_model(model_path: str, device: str = "cuda", **kwargs):
     """
     loader = get_model_loader("default", **kwargs)
     return loader.load_model(model_path, device)
+
 
 __all__ = [
     "BaseModelLoader",

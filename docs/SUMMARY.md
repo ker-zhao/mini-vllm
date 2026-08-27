@@ -1,7 +1,7 @@
 # Week 9 Model Loader - 完成总结
 
-> **完成日期**: 2026-08-26  
-> **状态**: ✅ Day 1 核心功能全部完成  
+> **完成日期**: 2026-08-26
+> **状态**: ✅ Day 1 核心功能全部完成
 > **质量**: 生产就绪（Production Ready）
 
 ---
@@ -146,7 +146,7 @@ for name, tensor in safetensors_weights_iterator(files):
 **解决**: 识别可选参数，只对关键参数严格验证
 
 ```python
-if param.endswith('.bias') and 'norm' in param:
+if param.endswith(".bias") and "norm" in param:
     # 可选参数，允许缺失
     logger.info(f"Skipping optional bias: {param}")
 ```
@@ -391,6 +391,6 @@ Week 9 的 Model Loader 实现圆满完成！
 
 ---
 
-**文档版本**: v1.0  
-**完成日期**: 2026-08-26  
+**文档版本**: v1.0
+**完成日期**: 2026-08-26
 **状态**: ✅ 完成

@@ -1,15 +1,16 @@
 from abc import ABC, abstractmethod
+
 import torch
 import torch.nn as nn
-from typing import Optional
 
 from ..config.model_config import ModelConfig
 from ..models import get_model_class
 from ..utils.logger import init_logger
 from ..utils.path_utils import resolve_model_path, validate_model_directory
-from .exceptions import ModelNotFoundError, ConfigurationError
+from .exceptions import ModelNotFoundError
 
 logger = init_logger(__name__)
+
 
 class BaseModelLoader(ABC):
     """模型加载器基类"""
@@ -28,15 +29,11 @@ class BaseModelLoader(ABC):
 
         if self.tp_size > 1:
             logger.warning(
-                "Tensor Parallelism is not implemented in Week 9. "
-                "tp_size will be ignored."
+                "Tensor Parallelism is not implemented in Week 9. tp_size will be ignored."
             )
 
     def load_model(
-        self,
-        model_path: str,
-        device: str = "cuda",
-        dtype: Optional[torch.dtype] = None
+        self, model_path: str, device: str = "cuda", dtype: torch.dtype | None = None
     ) -> nn.Module:
         """
         完整的模型加载流程
@@ -63,8 +60,7 @@ class BaseModelLoader(ABC):
         # 3. 加载配置
         model_config = ModelConfig.from_pretrained(model_path)
         logger.info(
-            f"Loaded config: {model_config.architecture} "
-            f"({model_config.num_hidden_layers} layers)"
+            f"Loaded config: {model_config.architecture} ({model_config.num_hidden_layers} layers)"
         )
 
         # 4. 初始化模型结构（CPU上，权重随机）
@@ -86,9 +82,7 @@ class BaseModelLoader(ABC):
         return model
 
     def _initialize_model(
-        self,
-        model_config: ModelConfig,
-        dtype: Optional[torch.dtype] = None
+        self, model_config: ModelConfig, dtype: torch.dtype | None = None
     ) -> nn.Module:
         """初始化模型结构"""
         # 获取模型类
@@ -101,16 +95,10 @@ class BaseModelLoader(ABC):
 
         # 实例化模型
         with torch.device("cpu"):
-            model = model_class(model_config)
-
-        return model
+            return model_class(model_config)
 
     @abstractmethod
-    def load_weights(
-        self,
-        model: nn.Module,
-        model_config: ModelConfig
-    ) -> None:
+    def load_weights(self, model: nn.Module, model_config: ModelConfig) -> None:
         """
         加载权重到模型（子类实现）
 

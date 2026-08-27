@@ -1,16 +1,17 @@
 from abc import ABC, abstractmethod
+from collections.abc import Generator
+
 import torch
 import torch.nn as nn
-from typing import Set, Generator, Tuple
+
 
 class BaseModel(nn.Module, ABC):
     """模型基类"""
 
     @abstractmethod
     def load_weights(
-        self,
-        weights_iterator: Generator[Tuple[str, torch.Tensor], None, None]
-    ) -> Set[str]:
+        self, weights_iterator: Generator[tuple[str, torch.Tensor], None, None]
+    ) -> set[str]:
         """
         加载权重（子类必须实现）
 

@@ -1,15 +1,17 @@
+import math
+from collections.abc import Generator
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-import math
-from typing import Set, Generator, Tuple, Optional
 
-from . import register_model
-from .base_model import BaseModel
 from ..config.model_config import ModelConfig
 from ..utils.logger import init_logger
+from . import register_model
+from .base_model import BaseModel
 
 logger = init_logger(__name__)
+
 
 @register_model("QWenLMHeadModel")
 class QWenLMHeadModel(BaseModel):
@@ -23,25 +25,15 @@ class QWenLMHeadModel(BaseModel):
         self.config = config
 
         # Qwen使用wte作为embedding的名字
-        self.wte = nn.Embedding(
-            config.vocab_size,
-            config.hidden_size
-        )
+        self.wte = nn.Embedding(config.vocab_size, config.hidden_size)
 
         # Transformer层
-        self.h = nn.ModuleList([
-            self._build_layer(config)
-            for _ in range(config.num_hidden_layers)
-        ])
+        self.h = nn.ModuleList([self._build_layer(config) for _ in range(config.num_hidden_layers)])
 
         self.ln_f = nn.LayerNorm(config.hidden_size, bias=not config.no_bias)
 
         # Qwen的lm_head
-        self.lm_head = nn.Linear(
-            config.hidden_size,
-            config.vocab_size,
-            bias=False
-        )
+        self.lm_head = nn.Linear(config.hidden_size, config.vocab_size, bias=False)
 
     def _build_layer(self, config: ModelConfig) -> nn.Module:
         """构建单个Transformer层（简化版）"""
@@ -58,15 +50,18 @@ class QWenLMHeadModel(BaseModel):
         layer.mlp_c_proj = nn.Linear(config.intermediate_size // 2, config.hidden_size, bias=False)
 
         # LayerNorm (注意：Qwen的LayerNorm没有bias)
-        layer.ln_1 = nn.LayerNorm(config.hidden_size, eps=config.rms_norm_eps, bias=not config.no_bias)
-        layer.ln_2 = nn.LayerNorm(config.hidden_size, eps=config.rms_norm_eps, bias=not config.no_bias)
+        layer.ln_1 = nn.LayerNorm(
+            config.hidden_size, eps=config.rms_norm_eps, bias=not config.no_bias
+        )
+        layer.ln_2 = nn.LayerNorm(
+            config.hidden_size, eps=config.rms_norm_eps, bias=not config.no_bias
+        )
 
         return layer
 
     def load_weights(
-        self,
-        weights_iterator: Generator[Tuple[str, torch.Tensor], None, None]
-    ) -> Set[str]:
+        self, weights_iterator: Generator[tuple[str, torch.Tensor], None, None]
+    ) -> set[str]:
         """加载权重"""
         loaded_params = set()
 
@@ -81,7 +76,7 @@ class QWenLMHeadModel(BaseModel):
             # 获取对应的参数
             try:
                 param = self._get_parameter_by_name(our_name)
-            except (AttributeError, KeyError) as e:
+            except (AttributeError, KeyError):
                 logger.warning(f"Parameter not found: {our_name} (from {hf_name})")
                 continue
 
@@ -115,9 +110,7 @@ class QWenLMHeadModel(BaseModel):
         name = name.replace("attn.c_proj", "attn_c_proj")
         name = name.replace("mlp.w1", "mlp_w1")
         name = name.replace("mlp.w2", "mlp_w2")
-        name = name.replace("mlp.c_proj", "mlp_c_proj")
-
-        return name
+        return name.replace("mlp.c_proj", "mlp_c_proj")
 
     def _get_parameter_by_name(self, name: str) -> nn.Parameter:
         """根据名称获取参数"""
@@ -125,18 +118,15 @@ class QWenLMHeadModel(BaseModel):
 
         obj = self
         for part in parts:
-            if part.isdigit():
-                obj = obj[int(part)]
-            else:
-                obj = getattr(obj, part)
+            obj = obj[int(part)] if part.isdigit() else getattr(obj, part)
 
-        return obj
+        return obj  # type: ignore[return-value]
 
     def forward(
         self,
         input_ids: torch.Tensor,
-        attention_mask: Optional[torch.Tensor] = None,
-        position_ids: Optional[torch.Tensor] = None
+        attention_mask: torch.Tensor | None = None,
+        position_ids: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """
         完整的前向传播
@@ -179,9 +169,7 @@ class QWenLMHeadModel(BaseModel):
         hidden_states = self.ln_f(hidden_states)
 
         # 7. LM head
-        logits = self.lm_head(hidden_states)
-
-        return logits
+        return self.lm_head(hidden_states)
 
     def _make_causal_mask(self, seq_length: int, device: torch.device) -> torch.Tensor:
         """
@@ -192,8 +180,7 @@ class QWenLMHeadModel(BaseModel):
                   上三角为 -inf，对角线及下方为 0
         """
         mask = torch.triu(
-            torch.full((seq_length, seq_length), float('-inf'), device=device),
-            diagonal=1
+            torch.full((seq_length, seq_length), float("-inf"), device=device), diagonal=1
         )
         # 扩展为 4D: [1, 1, seq, seq]
         return mask.unsqueeze(0).unsqueeze(0)
@@ -203,7 +190,7 @@ class QWenLMHeadModel(BaseModel):
         layer: nn.Module,
         hidden_states: torch.Tensor,
         attention_mask: torch.Tensor,
-        position_ids: torch.Tensor
+        position_ids: torch.Tensor,
     ) -> torch.Tensor:
         """
         单个 Transformer 层的前向传播
@@ -226,16 +213,14 @@ class QWenLMHeadModel(BaseModel):
         residual = hidden_states
         hidden_states = layer.ln_2(hidden_states)
         hidden_states = self._mlp_forward(layer, hidden_states)
-        hidden_states = hidden_states + residual
-
-        return hidden_states
+        return hidden_states + residual
 
     def _attention_forward(
         self,
         layer: nn.Module,
         hidden_states: torch.Tensor,
         attention_mask: torch.Tensor,
-        position_ids: torch.Tensor
+        position_ids: torch.Tensor,
     ) -> torch.Tensor:
         """
         Qwen 的 Attention 前向传播
@@ -291,16 +276,11 @@ class QWenLMHeadModel(BaseModel):
         output = output.view(batch_size, seq_length, hidden_size)
 
         # 10. 通过 c_proj
-        output = layer.attn_c_proj(output)
-
-        return output
+        return layer.attn_c_proj(output)
 
     def _apply_rotary_pos_emb(
-        self,
-        q: torch.Tensor,
-        k: torch.Tensor,
-        position_ids: torch.Tensor
-    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        self, q: torch.Tensor, k: torch.Tensor, position_ids: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         """
         应用 RoPE 位置编码
 
@@ -317,17 +297,20 @@ class QWenLMHeadModel(BaseModel):
         dtype = q.dtype
 
         # 获取 RoPE 参数
-        rope_theta = getattr(self.config, 'rotary_emb_base', 10000.0)
+        rope_theta = getattr(self.config, "rotary_emb_base", 10000.0)
 
         # 1. 计算频率
         # freqs: [head_dim // 2]
-        inv_freq = 1.0 / (rope_theta ** (torch.arange(0, head_dim, 2, device=device, dtype=torch.float32) / head_dim))
+        inv_freq = 1.0 / (
+            rope_theta
+            ** (torch.arange(0, head_dim, 2, device=device, dtype=torch.float32) / head_dim)
+        )
 
         # 2. 生成 position encodings
         # position_ids: [batch, seq_len] -> [batch, seq_len, 1]
         # inv_freq: [head_dim // 2] -> [1, 1, head_dim // 2]
         # freqs: [batch, seq_len, head_dim // 2]
-        freqs = torch.einsum('bi,j->bij', position_ids.float(), inv_freq)
+        freqs = torch.einsum("bi,j->bij", position_ids.float(), inv_freq)
 
         # 3. 生成 cos 和 sin
         # emb: [batch, seq_len, head_dim]
@@ -356,14 +339,10 @@ class QWenLMHeadModel(BaseModel):
         Returns:
             rotated x
         """
-        x1, x2 = x[..., :x.shape[-1] // 2], x[..., x.shape[-1] // 2:]
+        x1, x2 = x[..., : x.shape[-1] // 2], x[..., x.shape[-1] // 2 :]
         return torch.cat([-x2, x1], dim=-1)
 
-    def _mlp_forward(
-        self,
-        layer: nn.Module,
-        hidden_states: torch.Tensor
-    ) -> torch.Tensor:
+    def _mlp_forward(self, layer: nn.Module, hidden_states: torch.Tensor) -> torch.Tensor:
         """
         Qwen 的 MLP 前向传播
 
@@ -374,5 +353,4 @@ class QWenLMHeadModel(BaseModel):
         """
         gate = layer.mlp_w1(hidden_states)
         up = layer.mlp_w2(hidden_states)
-        output = layer.mlp_c_proj(F.silu(gate) * up)
-        return output
+        return layer.mlp_c_proj(F.silu(gate) * up)

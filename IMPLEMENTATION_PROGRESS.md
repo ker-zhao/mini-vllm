@@ -1,7 +1,7 @@
 # Week 9 Model Loader 实施进度
 
-> **日期**: 2026-08-26  
-> **状态**: Day 1 上午/下午 已完成 ✅  
+> **日期**: 2026-08-26
+> **状态**: Day 1 上午/下午 已完成 ✅
 > **进度**: 核心功能实现完成，端到端测试通过
 
 ---
@@ -47,7 +47,7 @@
 - **model_loader/exceptions.py**: 5个自定义异常类
 
 ### 4. 权重加载
-- **model_loader/weight_utils.py**: 
+- **model_loader/weight_utils.py**:
   - `find_weight_files()`: 查找并过滤权重文件
   - `filter_files_by_index()`: 处理分片模型
   - `safetensors_weights_iterator()`: SafeTensors迭代器
@@ -107,8 +107,7 @@ for name, tensor in safetensors_weights_iterator(files):
 ### 2. 灵活的模型注册
 ```python
 @register_model("LlamaForCausalLM")
-class LlamaForCausalLM(BaseModel):
-    ...
+class LlamaForCausalLM(BaseModel): ...
 ```
 
 ### 3. 智能权重验证

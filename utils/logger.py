@@ -1,6 +1,7 @@
 import logging
 import sys
 
+
 def init_logger(name: str = "mini_inference_engine") -> logging.Logger:
     """初始化logger"""
     logger = logging.getLogger(name)
@@ -12,8 +13,7 @@ def init_logger(name: str = "mini_inference_engine") -> logging.Logger:
         handler.setLevel(logging.INFO)
 
         formatter = logging.Formatter(
-            '[%(asctime)s] [%(name)s] [%(levelname)s] %(message)s',
-            datefmt='%Y-%m-%d %H:%M:%S'
+            "[%(asctime)s] [%(name)s] [%(levelname)s] %(message)s", datefmt="%Y-%m-%d %H:%M:%S"
         )
         handler.setFormatter(formatter)
 

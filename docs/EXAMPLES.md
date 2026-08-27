@@ -22,7 +22,7 @@ from mini_inference_engine.model_loader import load_model
 # 加载模型
 model = load_model(
     model_path="/home/ker/.cache/huggingface/hub/models--Qwen--Qwen-1_8B/snapshots/xxx",
-    device="cuda"
+    device="cuda",
 )
 
 # 查看模型信息
@@ -36,10 +36,7 @@ print(f"参数量: {sum(p.numel() for p in model.parameters()) / 1e9:.2f}B")
 from mini_inference_engine.model_loader import load_model
 
 # 在CPU上加载（适合调试）
-model = load_model(
-    model_path="/path/to/model",
-    device="cpu"
-)
+model = load_model(model_path="/path/to/model", device="cpu")
 
 print("模型已在CPU上加载完成")
 ```
@@ -68,15 +65,15 @@ import torch
 # 获取加载器
 loader = get_model_loader(
     loader_type="default",
-    tp_rank=0,      # Tensor Parallelism rank (未来功能)
-    tp_size=1       # Tensor Parallelism size (未来功能)
+    tp_rank=0,  # Tensor Parallelism rank (未来功能)
+    tp_size=1,  # Tensor Parallelism size (未来功能)
 )
 
 # 加载模型并指定数据类型
 model = loader.load_model(
     model_path="/path/to/model",
     device="cuda",
-    dtype=torch.float16  # 使用半精度
+    dtype=torch.float16,  # 使用半精度
 )
 ```
 
@@ -107,6 +104,7 @@ logger.setLevel(logging.DEBUG)
 
 # 现在会看到更详细的日志
 from mini_inference_engine.model_loader import load_model
+
 model = load_model("/path/to/model", device="cpu")
 ```
 
@@ -157,10 +155,12 @@ print(f"架构: LlamaForCausalLM")
 ```python
 # 方法1: 使用transformers
 from transformers import AutoModel
+
 AutoModel.from_pretrained("Qwen/Qwen-1_8B")
 
 # 方法2: 使用huggingface_hub
 from huggingface_hub import snapshot_download
+
 snapshot_download("Qwen/Qwen-1_8B")
 ```
 
@@ -240,7 +240,7 @@ from mini_inference_engine.model_loader import load_model
 model = load_model(
     "/path/to/model",
     device="cuda",
-    dtype=torch.float16  # 或 torch.bfloat16
+    dtype=torch.float16,  # 或 torch.bfloat16
 )
 
 # 内存节省: ~50%
@@ -289,9 +289,11 @@ for model_path in ["/path/to/model1", "/path/to/model2"]:
 """
 完整示例：加载模型并进行基础验证
 """
+
 import torch
 from mini_inference_engine.model_loader import load_model
 from mini_inference_engine.config.model_config import ModelConfig
+
 
 def main():
     # 配置
@@ -317,7 +319,7 @@ def main():
     # 步骤3: 验证参数
     print("\n步骤3: 验证参数...")
     total_params = sum(p.numel() for p in model.parameters())
-    print(f"  总参数量: {total_params:,} ({total_params/1e9:.2f}B)")
+    print(f"  总参数量: {total_params:,} ({total_params / 1e9:.2f}B)")
 
     # 步骤4: 检查权重
     print("\n步骤4: 检查权重...")
@@ -333,6 +335,7 @@ def main():
     print("\n" + "=" * 60)
     print("✅ 所有步骤完成！")
     print("=" * 60)
+
 
 if __name__ == "__main__":
     main()

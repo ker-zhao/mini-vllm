@@ -1,33 +1,22 @@
 import torch.nn as nn
-from typing import Set
 
-from .base_loader import BaseModelLoader
-from .weight_utils import (
-    find_weight_files,
-    safetensors_weights_iterator,
-    pytorch_weights_iterator
-)
-from .exceptions import WeightLoadingError
 from ..config.model_config import ModelConfig
 from ..utils.logger import init_logger
+from .base_loader import BaseModelLoader
+from .exceptions import WeightLoadingError
+from .weight_utils import find_weight_files, pytorch_weights_iterator, safetensors_weights_iterator
 
 logger = init_logger(__name__)
+
 
 class DefaultModelLoader(BaseModelLoader):
     """默认模型加载器：支持SafeTensors和PyTorch格式"""
 
-    def load_weights(
-        self,
-        model: nn.Module,
-        model_config: ModelConfig
-    ) -> None:
+    def load_weights(self, model: nn.Module, model_config: ModelConfig) -> None:
         """加载权重"""
         # 1. 查找权重文件
         weight_files, format_type = find_weight_files(model_config.model_path)
-        logger.info(
-            f"Found {len(weight_files)} weight file(s) "
-            f"(format: {format_type})"
-        )
+        logger.info(f"Found {len(weight_files)} weight file(s) (format: {format_type})")
 
         # 2. 获取权重迭代器
         if format_type == "safetensors":
@@ -37,6 +26,7 @@ class DefaultModelLoader(BaseModelLoader):
 
         # 3. 收集HF提供的所有权重名称，并传递给模型加载
         hf_provided_weights = set()
+
         def tracking_iterator(iterator):
             """包装迭代器，追踪HF提供的权重名称"""
             for hf_name, tensor in iterator:
@@ -52,10 +42,7 @@ class DefaultModelLoader(BaseModelLoader):
         logger.info(f"Successfully loaded {len(loaded_params)} parameters")
 
     def _validate_weights(
-        self,
-        model: nn.Module,
-        loaded_params: Set[str],
-        hf_provided_weights: Set[str]
+        self, model: nn.Module, loaded_params: set[str], hf_provided_weights: set[str]
     ) -> None:
         """
         验证权重加载的完整性
@@ -75,14 +62,14 @@ class DefaultModelLoader(BaseModelLoader):
         acceptable_missing = set()
         for param in missing_params:
             # LayerNorm的bias在某些模型（如Qwen）中不存在
-            if param.endswith('.bias') and ('ln_' in param or 'ln_f' in param or 'layernorm' in param.lower() or 'norm' in param):
+            if param.endswith(".bias") and (
+                "ln_" in param or "ln_f" in param or "layernorm" in param.lower() or "norm" in param
+            ):
                 acceptable_missing.add(param)
                 logger.debug(f"Acceptable missing bias: {param}")
 
         if acceptable_missing:
-            logger.warning(
-                f"Model parameters are missing from HF weights: {acceptable_missing}"
-            )
+            logger.warning(f"Model parameters are missing from HF weights: {acceptable_missing}")
         # 真正缺失的参数（严重问题）
         critical_missing = missing_params - acceptable_missing
 
@@ -133,7 +120,7 @@ class DefaultModelLoader(BaseModelLoader):
             logger.error("Loading incomplete. Please check the logs for details.")
 
         # 总结
-        logger.info(f"Validation summary:")
+        logger.info("Validation summary:")
         logger.info(f"  - HF provided: {len(hf_provided_weights)} weights")
         logger.info(f"  - Model loaded: {len(loaded_params)} parameters")
         logger.info(f"  - Acceptable missing: {len(acceptable_missing)} (e.g., LayerNorm bias)")

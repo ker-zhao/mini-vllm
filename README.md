@@ -33,7 +33,7 @@ from mini_inference_engine.model_loader import load_model
 # 加载模型
 model = load_model(
     model_path="/path/to/model",
-    device="cuda"  # 或 "cpu"
+    device="cuda",  # 或 "cpu"
 )
 
 # 模型已加载，可以进行推理
@@ -48,16 +48,12 @@ from mini_inference_engine.model_loader import get_model_loader
 # 获取加载器实例
 loader = get_model_loader(
     loader_type="default",
-    tp_rank=0,      # Tensor Parallelism rank (Week 13)
-    tp_size=1       # Tensor Parallelism size (Week 13)
+    tp_rank=0,  # Tensor Parallelism rank (Week 13)
+    tp_size=1,  # Tensor Parallelism size (Week 13)
 )
 
 # 加载模型
-model = loader.load_model(
-    model_path="/path/to/model",
-    device="cuda",
-    dtype=torch.float16
-)
+model = loader.load_model(model_path="/path/to/model", device="cuda", dtype=torch.float16)
 ```
 
 ## 项目结构
@@ -101,8 +97,7 @@ for name, tensor in safetensors_weights_iterator(files):
 
 ```python
 @register_model("LlamaForCausalLM")
-class LlamaForCausalLM(BaseModel):
-    ...
+class LlamaForCausalLM(BaseModel): ...
 ```
 
 ### 3. 权重名称映射

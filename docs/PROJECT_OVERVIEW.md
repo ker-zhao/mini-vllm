@@ -1,8 +1,8 @@
 # Week 9 Model Loader - 项目总览
 
-> **项目**: Mini Inference Engine - Model Loader  
-> **完成日期**: 2026-08-26  
-> **状态**: ✅ 生产就绪  
+> **项目**: Mini Inference Engine - Model Loader
+> **完成日期**: 2026-08-26
+> **状态**: ✅ 生产就绪
 > **版本**: v1.0
 
 ---
@@ -78,7 +78,7 @@ from mini_inference_engine.model_loader import load_model
 model = load_model("/path/to/model", device="cuda")
 
 # 查看信息
-print(f"参数量: {sum(p.numel() for p in model.parameters())/1e9:.2f}B")
+print(f"参数量: {sum(p.numel() for p in model.parameters()) / 1e9:.2f}B")
 ```
 
 ### 快速测试
@@ -218,10 +218,7 @@ python quick_test.py
 ```python
 from mini_inference_engine.model_loader import load_model
 
-model = load_model(
-    "/path/to/model",
-    device="cuda"
-)
+model = load_model("/path/to/model", device="cuda")
 ```
 
 ### 查看支持的架构
@@ -250,6 +247,7 @@ print(f"层数: {config.num_hidden_layers}")
 
 ```python
 from transformers import AutoModel
+
 AutoModel.from_pretrained("Qwen/Qwen-1_8B")
 ```
 
@@ -299,7 +297,7 @@ Week 9 Model Loader 是一个**生产就绪**的模型加载器实现，具有�
 
 ---
 
-**维护者**: ker  
-**创建日期**: 2026-08-26  
-**最后更新**: 2026-08-26  
+**维护者**: ker
+**创建日期**: 2026-08-26
+**最后更新**: 2026-08-26
 **版本**: v1.0

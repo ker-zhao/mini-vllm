@@ -1,8 +1,8 @@
-from typing import Type, Dict
 import torch.nn as nn
 
 # 全局注册表
-_MODEL_REGISTRY: Dict[str, Type[nn.Module]] = {}
+_MODEL_REGISTRY: dict[str, type[nn.Module]] = {}
+
 
 def register_model(architecture: str):
     """
@@ -13,7 +13,8 @@ def register_model(architecture: str):
         class LlamaForCausalLM(nn.Module):
             ...
     """
-    def decorator(model_class: Type[nn.Module]) -> Type[nn.Module]:
+
+    def decorator(model_class: type[nn.Module]) -> type[nn.Module]:
         if architecture in _MODEL_REGISTRY:
             raise ValueError(f"Architecture '{architecture}' already registered")
 
@@ -22,7 +23,8 @@ def register_model(architecture: str):
 
     return decorator
 
-def get_model_class(architecture: str) -> Type[nn.Module]:
+
+def get_model_class(architecture: str) -> type[nn.Module]:
     """根据架构名获取模型类"""
     if architecture not in _MODEL_REGISTRY:
         raise ValueError(
@@ -32,11 +34,12 @@ def get_model_class(architecture: str) -> Type[nn.Module]:
 
     return _MODEL_REGISTRY[architecture]
 
+
 def list_supported_architectures() -> list[str]:
     """列出所有支持的架构"""
     return list(_MODEL_REGISTRY.keys())
 
+
 # 导入模型以触发注册（必须在函数定义之后）
-from . import llama
-from . import qwen
-from . import qwen2
+# ruff: noqa: E402
+from . import llama, qwen, qwen2  # noqa: E402

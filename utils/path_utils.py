@@ -1,5 +1,5 @@
-import os
-from typing import Tuple
+from pathlib import Path
+
 
 def resolve_model_path(model_path: str) -> str:
     """
@@ -10,15 +10,15 @@ def resolve_model_path(model_path: str) -> str:
     2. 否则当作HuggingFace ID（Week 9暂不实现下载，抛异常提示）
     """
     # 展开用户目录
-    model_path = os.path.expanduser(model_path)
+    path = Path(model_path).expanduser()
 
     # 处理相对路径
-    if model_path.startswith("./") or model_path.startswith("../"):
-        model_path = os.path.abspath(model_path)
+    if model_path.startswith(("./", "../")):
+        path = path.resolve()
 
     # 检查是否是本地目录
-    if os.path.isdir(model_path):
-        return model_path
+    if path.is_dir():
+        return str(path)
 
     # Week 9: HuggingFace ID需要手动下载
     raise ValueError(
@@ -29,22 +29,24 @@ def resolve_model_path(model_path: str) -> str:
         f"Then use the local cache path."
     )
 
-def validate_model_directory(model_path: str) -> Tuple[bool, str]:
+
+def validate_model_directory(model_path: str) -> tuple[bool, str]:
     """
     验证模型目录是否完整
 
     Returns:
         (is_valid, error_message)
     """
+    model_dir = Path(model_path)
+
     # 检查config.json
-    config_file = os.path.join(model_path, "config.json")
-    if not os.path.exists(config_file):
+    config_file = model_dir / "config.json"
+    if not config_file.exists():
         return False, f"Missing config.json in {model_path}"
 
     # 检查是否有权重文件
-    import glob
-    safetensors_files = glob.glob(os.path.join(model_path, "*.safetensors"))
-    bin_files = glob.glob(os.path.join(model_path, "*.bin"))
+    safetensors_files = list(model_dir.glob("*.safetensors"))
+    bin_files = list(model_dir.glob("*.bin"))
 
     if not safetensors_files and not bin_files:
         return False, f"No weight files (.safetensors or .bin) found in {model_path}"

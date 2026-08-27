@@ -1,0 +1,41 @@
+# Pre-commit 配置文件
+repos:
+  # Ruff - Python 代码检查和格式化
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.8.4
+    hooks:
+      # 运行 Ruff linter
+      - id: ruff
+        args: [--fix]
+      # 运行 Ruff formatter
+      - id: ruff-format
+
+  # mypy - 静态类型检查 (宽松模式，适合 PyTorch 项目)
+  - repo: https://github.com/pre-commit/mirrors-mypy
+    rev: v1.13.0
+    hooks:
+      - id: mypy
+        additional_dependencies:
+          - torch>=2.0.0
+          - safetensors>=0.4.0
+        args:
+          - --ignore-missing-imports
+          - --no-strict-optional
+          - --allow-untyped-calls
+          - --allow-untyped-defs
+          - --no-warn-return-any
+          - --disable-error-code=index
+          - --disable-error-code=operator
+          - --disable-error-code=override
+
+  # 基础代码质量检查
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-added-large-files
+        args: [--maxkb=1000]
+      - id: check-merge-conflict
+      - id: debug-statements

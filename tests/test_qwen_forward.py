@@ -1,11 +1,10 @@
 """测试 Qwen 模型的 forward 方法"""
 
-import torch
-from pathlib import Path
 import sys
+from pathlib import Path
 
+import torch
 from mini_inference_engine.model_loader import load_model
-
 
 # 测试使用的模型路径
 QWEN_PATH = Path("/home/ker/code/models/Qwen2.5-1.5B-Instruct")
@@ -30,8 +29,11 @@ def test_qwen_forward_shape():
         logits = model(input_ids)
 
     # 检查输出形状
-    assert logits.shape == (batch_size, seq_length, vocab_size), \
-        f"Expected shape ({batch_size}, {seq_length}, {vocab_size}), got {logits.shape}"
+    assert logits.shape == (
+        batch_size,
+        seq_length,
+        vocab_size,
+    ), f"Expected shape ({batch_size}, {seq_length}, {vocab_size}), got {logits.shape}"
 
     # 检查输出不是 NaN 或 Inf
     assert not torch.isnan(logits).any(), "Output contains NaN"
@@ -80,8 +82,7 @@ def test_different_seq_lengths():
         with torch.no_grad():
             logits = model(input_ids)
 
-        assert logits.shape == (1, seq_length, vocab_size), \
-            f"Failed for seq_length={seq_length}"
+        assert logits.shape == (1, seq_length, vocab_size), f"Failed for seq_length={seq_length}"
 
     print("✓ Different sequence lengths test passed")
 
@@ -131,10 +132,7 @@ def test_simple_generation():
             generated.append(next_token.item())
 
             # 添加新 token
-            input_ids = torch.cat([
-                input_ids,
-                next_token.unsqueeze(0).unsqueeze(0)
-            ], dim=1)
+            input_ids = torch.cat([input_ids, next_token.unsqueeze(0).unsqueeze(0)], dim=1)
 
     # 检查生成的 tokens
     assert len(generated) == max_new_tokens
@@ -220,11 +218,11 @@ def test_causal_mask_generation():
     for i in range(seq_length):
         for j in range(seq_length):
             if j > i:
-                assert mask_2d[i, j] == float('-inf'), \
-                    f"Upper triangle should be -inf at ({i}, {j})"
+                assert mask_2d[i, j] == float(
+                    "-inf"
+                ), f"Upper triangle should be -inf at ({i}, {j})"
             else:
-                assert mask_2d[i, j] == 0, \
-                    f"Lower triangle should be 0 at ({i}, {j})"
+                assert mask_2d[i, j] == 0, f"Lower triangle should be 0 at ({i}, {j})"
 
     print("✓ Causal mask generation test passed")
 
@@ -250,4 +248,3 @@ if __name__ == "__main__":
     print("\n" + "=" * 60)
     print("All tests passed! ✓")
     print("=" * 60)
-
