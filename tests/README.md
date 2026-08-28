@@ -71,6 +71,7 @@ pytest -s
 
 - `@pytest.mark.slow` - 标记慢速测试（需要加载大模型，约 3GB 内存）
 - `@pytest.mark.integration` - 标记集成测试
+- `@pytest.mark.semantic` - 标记语义质量测试（验证模型生成的文本是否有意义）
 
 ### 跳过慢速测试（推荐日常开发使用）
 ```bash
@@ -85,6 +86,11 @@ pytest -m slow
 ### 只运行集成测试
 ```bash
 pytest -m integration
+```
+
+### 只运行语义质量测试
+```bash
+pytest -m semantic
 ```
 
 ## 注意事项
@@ -112,4 +118,9 @@ pytest --cov --cov-report=xml --cov-report=term
 - `test_model_registry.py` - 模型注册表测试（快速）
 - `test_path_utils.py` - 路径工具测试（快速）
 - `test_qwen_forward.py` - Qwen 模型前向传播测试（慢速，需要模型）
+- `test_generation.py` - 生成逻辑测试（慢速，需要模型）
 - `test_end_to_end.py` - 端到端集成测试（慢速，需要模型）
+- `test_semantic_quality.py` - 语义质量测试（慢速，需要模型）
+  - **黄金样本测试**：验证模型对特定 prompt 生成预期内容
+  - **基础质量检查**：检测重复、乱码、token 多样性等问题
+  - 用于捕获让模型"坏掉"的改动 - 模型仍能运行但生成无意义文本

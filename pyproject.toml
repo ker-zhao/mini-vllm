@@ -106,4 +106,5 @@ addopts = [
 markers = [
     "slow: marks tests as slow (deselect with '-m \"not slow\"')",
     "integration: marks tests as integration tests",
+    "semantic: marks tests as semantic quality tests",
 ]

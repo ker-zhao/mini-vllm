@@ -1,0 +1,30 @@
+{
+  "model": "Qwen-1.8B",
+  "description": "语义质量测试用例 - 验证模型生成的文本是否有意义",
+  "test_cases": [
+    {
+      "name": "basic_math",
+      "prompt": "1+1=",
+      "max_tokens": 3,
+      "temperature": 0.0,
+      "expected_contains": ["2"],
+      "description": "基础数学，应该包含'2'"
+    },
+    {
+      "name": "knowledge_completion",
+      "prompt": "北京是中国的",
+      "max_tokens": 10,
+      "temperature": 0.0,
+      "expected_contains": ["首都"],
+      "description": "知识补全，应该包含'首都'"
+    },
+    {
+      "name": "chemistry_knowledge",
+      "prompt": "水的化学式是",
+      "max_tokens": 5,
+      "temperature": 0.0,
+      "expected_contains": ["H2O", "H₂O"],
+      "description": "化学知识，应该包含'H2O'或'H₂O'"
+    }
+  ]
+}
