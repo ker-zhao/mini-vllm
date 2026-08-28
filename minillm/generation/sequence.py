@@ -32,7 +32,12 @@ class Sequence:
         if not self.generated_token_ids:
             return self.prompt_token_ids
 
-        generated = torch.tensor(self.generated_token_ids, dtype=torch.long)
+        # 确保 generated tokens 在同一设备上
+        generated = torch.tensor(
+            self.generated_token_ids,
+            dtype=torch.long,
+            device=self.prompt_token_ids.device,
+        )
         return torch.cat([self.prompt_token_ids, generated])
 
     @property

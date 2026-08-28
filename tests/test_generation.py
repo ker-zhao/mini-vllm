@@ -28,7 +28,7 @@ def qwen_model():
     if not QWEN1_PATH.exists():
         pytest.skip(f"Model not found at {QWEN1_PATH}")
 
-    model = load_model(str(QWEN1_PATH), device="cpu")
+    model = load_model(str(QWEN1_PATH), device="cuda")
     model.eval()
     yield model
 
@@ -49,7 +49,7 @@ def tokenizer():
 @pytest.fixture(scope="module")
 def generator(qwen_model):
     """创建 Generator 实例"""
-    return Generator(qwen_model, device="cpu")
+    return Generator(qwen_model, device="cuda")
 
 
 # ============================================================================

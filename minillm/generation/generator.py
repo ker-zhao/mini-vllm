@@ -35,9 +35,10 @@ class Generator:
         if request.prompt_token_ids is None:
             raise ValueError("prompt_token_ids must be provided")
 
-        sequence = Sequence(
-            request_id=request.request_id, prompt_token_ids=request.prompt_token_ids
-        )
+        # 确保 prompt_token_ids 在正确的设备上
+        prompt_token_ids = request.prompt_token_ids.to(self.device)
+
+        sequence = Sequence(request_id=request.request_id, prompt_token_ids=prompt_token_ids)
 
         # 2. 自回归生成循环
         while not sequence.finished:
@@ -47,7 +48,8 @@ class Generator:
                 break
 
             # 3. 获取当前完整序列
-            input_ids = sequence.all_token_ids.unsqueeze(0).to(self.device)
+            input_ids = sequence.all_token_ids.unsqueeze(0)
+            # input_ids 已经在正确的设备上（因为 sequence 内部已确保）
 
             # 4. Forward pass
             with torch.no_grad():
