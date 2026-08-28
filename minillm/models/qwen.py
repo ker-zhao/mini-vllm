@@ -122,7 +122,6 @@ class QWenLMHeadModel(BaseModel):
         self,
         input_ids: torch.Tensor,
         attention_mask: torch.Tensor | None = None,
-        position_ids: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """
         完整的前向传播
@@ -130,7 +129,6 @@ class QWenLMHeadModel(BaseModel):
         Args:
             input_ids: [batch_size, seq_length]
             attention_mask: [batch_size, seq_length] 可选
-            position_ids: [batch_size, seq_length] 可选
 
         Returns:
             logits: [batch_size, seq_length, vocab_size]
@@ -141,15 +139,10 @@ class QWenLMHeadModel(BaseModel):
         # 1. Embedding
         hidden_states = self.wte(input_ids)
 
-        # 2. 生成 position_ids (如果未提供)
-        if position_ids is None:
-            position_ids = torch.arange(seq_length, dtype=torch.long, device=device)
-            position_ids = position_ids.unsqueeze(0).expand(batch_size, -1)
-
-        # 3. 生成 causal mask
+        # 2. 生成 causal mask
         causal_mask = self._make_causal_mask(seq_length, device)
 
-        # 4. 处理 attention_mask (如果提供)
+        # 3. 处理 attention_mask (如果提供)
         if attention_mask is not None:
             # 转换为 4D: [batch, 1, 1, seq]
             attention_mask = attention_mask[:, None, None, :]
@@ -157,14 +150,14 @@ class QWenLMHeadModel(BaseModel):
             # 合并到 causal_mask
             causal_mask = causal_mask + attention_mask
 
-        # 5. 通过所有层
+        # 4. 通过所有层
         for layer in self.h:
-            hidden_states = self._layer_forward(layer, hidden_states, causal_mask, position_ids)
+            hidden_states = self._layer_forward(layer, hidden_states, causal_mask)
 
-        # 6. 最后的 LayerNorm
+        # 5. 最后的 LayerNorm
         hidden_states = self.ln_f(hidden_states)
 
-        # 7. LM head
+        # 6. LM head
         return self.lm_head(hidden_states)
 
     def _make_causal_mask(self, seq_length: int, device: torch.device) -> torch.Tensor:
@@ -186,7 +179,6 @@ class QWenLMHeadModel(BaseModel):
         layer: nn.Module,
         hidden_states: torch.Tensor,
         attention_mask: torch.Tensor,
-        position_ids: torch.Tensor,
     ) -> torch.Tensor:
         """
         单个 Transformer 层的前向传播
@@ -202,7 +194,7 @@ class QWenLMHeadModel(BaseModel):
         # Attention部分
         residual = hidden_states
         hidden_states = layer.ln_1(hidden_states)
-        hidden_states = self._attention_forward(layer, hidden_states, attention_mask, position_ids)
+        hidden_states = self._attention_forward(layer, hidden_states, attention_mask)
         hidden_states = hidden_states + residual
 
         # MLP部分
@@ -216,7 +208,6 @@ class QWenLMHeadModel(BaseModel):
         layer: nn.Module,
         hidden_states: torch.Tensor,
         attention_mask: torch.Tensor,
-        position_ids: torch.Tensor,
     ) -> torch.Tensor:
         """
         Qwen 的 Attention 前向传播
@@ -253,7 +244,7 @@ class QWenLMHeadModel(BaseModel):
         v = v.transpose(1, 2)
 
         # 4. 应用 RoPE
-        q, k = self._apply_rotary_pos_emb(q, k, position_ids)
+        q, k = self._apply_rotary_pos_emb(q, k)
 
         # 5. 计算 attention scores
         scores = torch.matmul(q, k.transpose(-2, -1)) / math.sqrt(head_dim)
@@ -275,7 +266,7 @@ class QWenLMHeadModel(BaseModel):
         return layer.attn_c_proj(output)
 
     def _apply_rotary_pos_emb(
-        self, q: torch.Tensor, k: torch.Tensor, position_ids: torch.Tensor
+        self, q: torch.Tensor, k: torch.Tensor
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """
         应用 RoPE 位置编码
@@ -283,7 +274,6 @@ class QWenLMHeadModel(BaseModel):
         Args:
             q: [batch, num_heads, seq_len, head_dim]
             k: [batch, num_heads, seq_len, head_dim]
-            position_ids: [batch, seq_len]
 
         Returns:
             q, k with RoPE applied
@@ -291,6 +281,10 @@ class QWenLMHeadModel(BaseModel):
         batch_size, num_heads, seq_length, head_dim = q.shape
         device = q.device
         dtype = q.dtype
+
+        # 生成 position_ids: [batch, seq_len]
+        position_ids = torch.arange(seq_length, dtype=torch.long, device=device)
+        position_ids = position_ids.unsqueeze(0).expand(batch_size, -1)
 
         # 获取 RoPE 参数
         rope_theta = getattr(self.config, "rotary_emb_base", 10000.0)
