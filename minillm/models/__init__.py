@@ -42,4 +42,4 @@ def list_supported_architectures() -> list[str]:
 
 # 导入模型以触发注册（必须在函数定义之后）
 # ruff: noqa: E402
-from . import llama, qwen, qwen2  # noqa: E402
+from . import qwen  # noqa: E402

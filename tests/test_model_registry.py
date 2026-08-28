@@ -14,7 +14,6 @@ def test_list_architectures():
     archs = list_supported_architectures()
     print(f"  已注册的架构: {archs}")
 
-    assert "LlamaForCausalLM" in archs
     assert "QWenLMHeadModel" in archs
     print("  ✅ 找到预期的架构")
 
@@ -24,9 +23,6 @@ def test_get_model_class():
     print("\n测试2: get_model_class")
 
     # 获取已注册的模型类
-    llama_class = get_model_class("LlamaForCausalLM")
-    print(f"  ✅ 成功获取 LlamaForCausalLM: {llama_class}")
-
     qwen_class = get_model_class("QWenLMHeadModel")
     print(f"  ✅ 成功获取 QWenLMHeadModel: {qwen_class}")
 

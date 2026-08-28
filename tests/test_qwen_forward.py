@@ -8,7 +8,15 @@ import torch
 from minillm import load_model
 
 # 测试使用的模型路径（使用环境变量或跳过测试）
-QWEN_PATH = Path.home() / "code" / "models" / "Qwen2.5-1.5B-Instruct"
+QWEN_PATH = (
+    Path.home()
+    / ".cache"
+    / "huggingface"
+    / "hub"
+    / "models--Qwen--Qwen-1_8B"
+    / "snapshots"
+    / "fa6e214ccbbc6a55235c26ef406355b6bfdf5eed"
+)
 
 
 # 使用 pytest fixture 来共享模型实例，避免重复加载
