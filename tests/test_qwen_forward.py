@@ -180,9 +180,8 @@ def test_rope_application(qwen_model):
 
     q = torch.randn(batch_size, num_heads, seq_length, head_dim, device="cuda")
     k = torch.randn(batch_size, num_heads, seq_length, head_dim, device="cuda")
-    position_ids = torch.arange(seq_length, device="cuda").unsqueeze(0)
 
-    q_rot, k_rot = model._apply_rotary_pos_emb(q, k, position_ids)
+    q_rot, k_rot = model._apply_rotary_pos_emb(q, k)
 
     # 检查形状不变
     assert q_rot.shape == q.shape
