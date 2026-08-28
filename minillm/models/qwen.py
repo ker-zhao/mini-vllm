@@ -30,7 +30,7 @@ class QWenLMHeadModel(BaseModel):
         # Transformer层
         self.h = nn.ModuleList([self._build_layer(config) for _ in range(config.num_hidden_layers)])
 
-        self.ln_f = nn.LayerNorm(config.hidden_size, bias=not config.no_bias)
+        self.ln_f = nn.RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
 
         # Qwen的lm_head
         self.lm_head = nn.Linear(config.hidden_size, config.vocab_size, bias=False)
@@ -49,13 +49,9 @@ class QWenLMHeadModel(BaseModel):
         layer.mlp_w2 = nn.Linear(config.hidden_size, config.intermediate_size // 2, bias=False)
         layer.mlp_c_proj = nn.Linear(config.intermediate_size // 2, config.hidden_size, bias=False)
 
-        # LayerNorm (注意：Qwen的LayerNorm没有bias)
-        layer.ln_1 = nn.LayerNorm(
-            config.hidden_size, eps=config.rms_norm_eps, bias=not config.no_bias
-        )
-        layer.ln_2 = nn.LayerNorm(
-            config.hidden_size, eps=config.rms_norm_eps, bias=not config.no_bias
-        )
+        # RMSNorm (注意：Qwen的RMSNorm没有bias)
+        layer.ln_1 = nn.RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
+        layer.ln_2 = nn.RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
 
         return layer
 
@@ -351,6 +347,6 @@ class QWenLMHeadModel(BaseModel):
         up = w2(x)
         output = c_proj(silu(gate) * up)
         """
-        gate = layer.mlp_w1(hidden_states)
-        up = layer.mlp_w2(hidden_states)
+        gate = layer.mlp_w2(hidden_states)  # qwen 的w2才是gate_proj
+        up = layer.mlp_w1(hidden_states)
         return layer.mlp_c_proj(torch.nn.functional.silu(gate) * up)
