@@ -29,9 +29,9 @@ def test_end_to_end_model_loading():
 
     print(f"测试路径: {MODEL_PATH}")
 
-    # 加载模型（使用CPU以避免CUDA问题）
+    # 加载模型
     print("开始加载模型...")
-    model = load_model(str(MODEL_PATH), device="cpu")
+    model = load_model(str(MODEL_PATH), device="cuda")
 
     print("模型加载成功！")
     print(f"模型类型: {type(model).__name__}")

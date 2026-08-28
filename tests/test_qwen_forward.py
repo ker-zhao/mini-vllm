@@ -18,7 +18,7 @@ def qwen_model():
     if not QWEN_PATH.exists():
         pytest.skip(f"Model not found at {QWEN_PATH}")
 
-    model = load_model(str(QWEN_PATH), device="cpu")
+    model = load_model(str(QWEN_PATH), device="cuda")
     model.eval()
     yield model
 
@@ -36,7 +36,7 @@ def test_qwen_forward_shape(qwen_model):
     seq_length = 10
     vocab_size = model.config.vocab_size
 
-    input_ids = torch.randint(0, vocab_size, (batch_size, seq_length))
+    input_ids = torch.randint(0, vocab_size, (batch_size, seq_length), device="cuda")
 
     with torch.no_grad():
         logits = model(input_ids)
@@ -61,7 +61,7 @@ def test_single_token(qwen_model):
     model = qwen_model
     vocab_size = model.config.vocab_size
 
-    input_ids = torch.tensor([[1]])  # 单个 token
+    input_ids = torch.tensor([[1]], device="cuda")  # 单个 token
 
     with torch.no_grad():
         logits = model(input_ids)
@@ -82,7 +82,7 @@ def test_different_seq_lengths(qwen_model):
     vocab_size = model.config.vocab_size
 
     for seq_length in [1, 5, 10, 20]:
-        input_ids = torch.randint(0, vocab_size, (1, seq_length))
+        input_ids = torch.randint(0, vocab_size, (1, seq_length), device="cuda")
 
         with torch.no_grad():
             logits = model(input_ids)
@@ -100,7 +100,7 @@ def test_batch_processing(qwen_model):
     batch_size = 4
     seq_length = 8
 
-    input_ids = torch.randint(0, vocab_size, (batch_size, seq_length))
+    input_ids = torch.randint(0, vocab_size, (batch_size, seq_length), device="cuda")
 
     with torch.no_grad():
         logits = model(input_ids)
@@ -117,7 +117,7 @@ def test_simple_generation(qwen_model):
     vocab_size = model.config.vocab_size
 
     # 从一个简单的 prompt 开始
-    input_ids = torch.tensor([[1, 2, 3]])
+    input_ids = torch.tensor([[1, 2, 3]], device="cuda")
     generated = []
 
     max_new_tokens = 5
@@ -146,10 +146,10 @@ def test_with_attention_mask(qwen_model):
     batch_size = 2
     seq_length = 10
 
-    input_ids = torch.randint(0, vocab_size, (batch_size, seq_length))
+    input_ids = torch.randint(0, vocab_size, (batch_size, seq_length), device="cuda")
 
     # 创建 attention_mask (第一个样本只关注前5个token)
-    attention_mask = torch.ones((batch_size, seq_length))
+    attention_mask = torch.ones((batch_size, seq_length), device="cuda")
     attention_mask[0, 5:] = 0  # mask 掉后半部分
 
     with torch.no_grad():
@@ -170,9 +170,9 @@ def test_rope_application(qwen_model):
     seq_length = 10
     head_dim = model.config.hidden_size // num_heads
 
-    q = torch.randn(batch_size, num_heads, seq_length, head_dim)
-    k = torch.randn(batch_size, num_heads, seq_length, head_dim)
-    position_ids = torch.arange(seq_length).unsqueeze(0)
+    q = torch.randn(batch_size, num_heads, seq_length, head_dim, device="cuda")
+    k = torch.randn(batch_size, num_heads, seq_length, head_dim, device="cuda")
+    position_ids = torch.arange(seq_length, device="cuda").unsqueeze(0)
 
     q_rot, k_rot = model._apply_rotary_pos_emb(q, k, position_ids)
 
@@ -193,7 +193,7 @@ def test_causal_mask_generation(qwen_model):
     model = qwen_model
 
     seq_length = 5
-    device = torch.device("cpu")
+    device = torch.device("cuda")
 
     mask = model._make_causal_mask(seq_length, device)
 
