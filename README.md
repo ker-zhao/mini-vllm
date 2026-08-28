@@ -2,8 +2,11 @@
 
 Week 9 的 Model Manager/Loader 实现，用于加载和管理 HuggingFace 格式的大语言模型。
 
+**Week 10 更新**: 新增 Request & Sequence 抽象以及基础生成逻辑。
+
 ## 功能特性
 
+### 模型加载 (Week 9)
 - ✅ 支持 SafeTensors 和 PyTorch 格式的权重文件
 - ✅ 流式加载权重（迭代器模式）
 - ✅ 模型注册表机制（装饰器注册）
@@ -12,10 +15,20 @@ Week 9 的 Model Manager/Loader 实现，用于加载和管理 HuggingFace 格�
 - ✅ 完整的错误处理和验证
 - ✅ 预留分布式训练接口（tp_rank, tp_size）
 
+### 文本生成 (Week 10)
+- ✅ Request 和 Sequence 数据抽象
+- ✅ 多种采样策略（Greedy, Temperature, Top-K, Top-P）
+- ✅ 自回归生成循环
+- ✅ Tokenizer 集成
+- ✅ 支持停止条件（max_tokens, stop_token）
+- ✅ Log 概率记录
+- ✅ 批量生成支持（当前为串行）
+
 ## 已支持的模型
 
-- **LlamaForCausalLM** - Llama 系列模型
-- **QWenLMHeadModel** - Qwen 系列模型
+- **QWenLMHeadModel** - Qwen1 系列模型
+- **Qwen2ForCausalLM** - Qwen2 系列模型（待测试）
+- **LlamaForCausalLM** - Llama 系列模型（待测试）
 
 ## 快速开始
 
@@ -23,16 +36,16 @@ Week 9 的 Model Manager/Loader 实现，用于加载和管理 HuggingFace 格�
 
 ```bash
 # 安装基础依赖
-uv pip install torch safetensors tqdm
+uv pip install torch safetensors tqdm transformers tiktoken
 
 # 安装开发依赖（可选）
 uv pip install -e ".[dev]"
 ```
 
-### 基本使用
+### 基本使用 - 模型加载
 
 ```python
-from mini_inference_engine.model_loader import load_model
+from minillm import load_model
 
 # 加载模型
 model = load_model(
@@ -44,26 +57,82 @@ model = load_model(
 print(f"模型参数量: {sum(p.numel() for p in model.parameters()) / 1e9:.2f}B")
 ```
 
-### 高级使用
+### 基本使用 - 文本生成
 
 ```python
-from mini_inference_engine.model_loader import get_model_loader
+import torch
+from minillm import load_model
+from minillm.generation import Generator, GenerationRequest
+from minillm.tokenizer import TokenizerWrapper
 
-# 获取加载器实例
-loader = get_model_loader(
-    loader_type="default",
-    tp_rank=0,  # Tensor Parallelism rank (Week 13)
-    tp_size=1,  # Tensor Parallelism size (Week 13)
+# 加载模型和 tokenizer
+model = load_model(model_path="/path/to/model", device="cpu")
+model.eval()
+
+tokenizer = TokenizerWrapper(model_path="/path/to/model")
+generator = Generator(model, device="cpu")
+
+# 创建生成请求
+prompt = "Hello, world!"
+prompt_ids = torch.tensor(tokenizer.encode(prompt))
+
+request = GenerationRequest(
+    prompt=prompt,
+    prompt_token_ids=prompt_ids,
+    max_tokens=50,
+    temperature=0.7,
+    top_p=0.9,
 )
 
-# 加载模型
-model = loader.load_model(model_path="/path/to/model", device="cuda", dtype=torch.float16)
+# 生成文本
+sequence = generator.generate(request, verbose=True)
+generated_text = tokenizer.decode(sequence.generated_token_ids)
+
+print(f"Generated: {generated_text}")
+```
+
+### 采样策略示例
+
+```python
+# 贪婪采样（确定性）
+request = GenerationRequest(
+    prompt=prompt,
+    prompt_token_ids=prompt_ids,
+    max_tokens=50,
+    temperature=0.0,  # 贪婪
+)
+
+# Temperature 采样
+request = GenerationRequest(
+    prompt=prompt,
+    prompt_token_ids=prompt_ids,
+    max_tokens=50,
+    temperature=0.8,
+)
+
+# Top-K 采样
+request = GenerationRequest(
+    prompt=prompt,
+    prompt_token_ids=prompt_ids,
+    max_tokens=50,
+    temperature=0.8,
+    top_k=50,
+)
+
+# Top-P (Nucleus) 采样
+request = GenerationRequest(
+    prompt=prompt,
+    prompt_token_ids=prompt_ids,
+    max_tokens=50,
+    temperature=0.8,
+    top_p=0.95,
+)
 ```
 
 ## 项目结构
 
 ```
-mini_inference_engine/
+minillm/
 ├── config/
 │   └── model_config.py          # 模型配置类
 ├── model_loader/
@@ -76,12 +145,24 @@ mini_inference_engine/
 │   ├── __init__.py              # 模型注册表
 │   ├── base_model.py            # 模型基类
 │   ├── llama.py                 # Llama 模型实现
-│   └── qwen.py                  # Qwen 模型实现
+│   ├── qwen.py                  # Qwen1 模型实现
+│   └── qwen2.py                 # Qwen2 模型实现
+├── generation/                  # 新增 (Week 10)
+│   ├── __init__.py
+│   ├── request.py               # GenerationRequest
+│   ├── sequence.py              # Sequence
+│   ├── sampler.py               # 采样策略
+│   └── generator.py             # 生成器
+├── tokenizer/                   # 新增 (Week 10)
+│   ├── __init__.py
+│   └── tokenizer_wrapper.py     # Tokenizer 包装器
 ├── utils/
 │   ├── logger.py                # 日志工具
 │   └── path_utils.py            # 路径处理工具
 └── tests/
-    └── test_end_to_end.py       # 端到端测试
+    ├── test_end_to_end.py       # 端到端测试
+    ├── test_qwen_forward.py     # Qwen forward 测试
+    └── test_generation.py       # 生成逻辑测试 (Week 10)
 ```
 
 ## 设计亮点
@@ -120,10 +201,20 @@ def _map_weight_name(self, hf_name: str) -> str:
 
 ## 测试
 
-运行端到端测试：
+运行所有测试：
 
 ```bash
-python mini_inference_engine/tests/test_end_to_end.py
+# 运行所有测试
+pytest tests/ -v
+
+# 只运行快速测试（跳过模型加载）
+pytest tests/ -m "not slow" -v
+
+# 运行生成逻辑测试
+pytest tests/test_generation.py -v
+
+# 运行特定测试
+pytest tests/test_generation.py::test_greedy_generation -v -s
 ```
 
 预期输出：
@@ -169,23 +260,21 @@ Git commit 时会自动运行这些检查。
 本实现是 Week 9 的简化版本，专注于核心功能：
 
 - ✅ 已实现：模型加载、权重管理、基础架构
-- ⏸️ 未实现：forward 完整实现（Day 2）
+- ✅ 已实现：Qwen1 完整 forward 实现 (Week 9)
+- ✅ 已实现：Request/Sequence 抽象、采样策略、生成逻辑 (Week 10)
+- ⏸️ 未实现：KV Cache 优化（Week 11）
+- ⏸️ 未实现：真正的批量并行处理（Week 11）
+- ⏸️ 未实现：Continuous Batching（Week 11）
 - ⏸️ 未实现：HF Hub 自动下载（需手动下载）
-- ⏸️ 未实现：QKV 融合优化（Week 11）
 - ⏸️ 未实现：完整的分布式支持（Week 13）
 
 ## 下一步计划
 
-### Day 2（完善）
-- [ ] 添加更多单元测试
-- [ ] 完善错误处理
-- [ ] 性能优化
-- [ ] 文档补充
-
-### Week 10-11（推理引擎）
-- [ ] 实现基础的 forward 逻辑
-- [ ] 添加 Tokenizer 集成
-- [ ] 实现简单的生成逻辑
+### Week 11（推理优化）
+- [ ] 实现 KV Cache（5-10x 速度提升）
+- [ ] 真正的批量并行处理
+- [ ] Continuous Batching
+- [ ] Flash Attention 集成
 
 ### Week 13（分布式）
 - [ ] 实现 Tensor Parallelism

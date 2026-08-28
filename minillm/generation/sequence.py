@@ -1,0 +1,51 @@
+"""Sequence state for text generation."""
+
+from dataclasses import dataclass, field
+
+import torch
+
+
+@dataclass
+class Sequence:
+    """
+    生成序列的状态
+
+    Attributes:
+        request_id: 关联的请求 ID
+        prompt_token_ids: 原始 prompt tokens
+        generated_token_ids: 已生成的 tokens
+        logprobs: 每个 token 的 log 概率
+        finished: 是否完成生成
+        finish_reason: 完成原因 (max_tokens/stop_token/eos)
+    """
+
+    request_id: str
+    prompt_token_ids: torch.Tensor
+    generated_token_ids: list[int] = field(default_factory=list)
+    logprobs: list[float] = field(default_factory=list)
+    finished: bool = False
+    finish_reason: str | None = None
+
+    @property
+    def all_token_ids(self) -> torch.Tensor:
+        """返回 prompt + generated 的完整序列"""
+        if not self.generated_token_ids:
+            return self.prompt_token_ids
+
+        generated = torch.tensor(self.generated_token_ids, dtype=torch.long)
+        return torch.cat([self.prompt_token_ids, generated])
+
+    @property
+    def num_generated_tokens(self) -> int:
+        """已生成的 token 数量"""
+        return len(self.generated_token_ids)
+
+    def add_token(self, token_id: int, logprob: float) -> None:
+        """添加新生成的 token"""
+        self.generated_token_ids.append(token_id)
+        self.logprobs.append(logprob)
+
+    def mark_finished(self, reason: str) -> None:
+        """标记序列完成"""
+        self.finished = True
+        self.finish_reason = reason
