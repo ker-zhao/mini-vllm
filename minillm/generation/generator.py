@@ -20,12 +20,15 @@ class Generator:
         self.device = device
         self.sampler = Sampler()
 
-    def generate(self, request: GenerationRequest, verbose: bool = False) -> Sequence:
+    def generate(
+        self, request: GenerationRequest, use_cache: bool = True, verbose: bool = False
+    ) -> Sequence:
         """
         执行文本生成
 
         Args:
             request: 生成请求
+            use_cache: 是否使用 KV Cache（默认开启）
             verbose: 是否打印详细信息
 
         Returns:
@@ -40,25 +43,67 @@ class Generator:
 
         sequence = Sequence(request_id=request.request_id, prompt_token_ids=prompt_token_ids)
 
-        # 2. 自回归生成循环
+        # 2. Prefill 阶段：处理整个 prompt
+        input_ids = sequence.prompt_token_ids.unsqueeze(0)  # [1, prompt_len]
+
+        with torch.no_grad():
+            logits, past_key_values = self.model(input_ids, use_cache=use_cache)
+
+        if use_cache:
+            sequence.past_key_values = past_key_values
+
+        # 3. 获取最后一个 token 的 logits
+        next_token_logits = logits[0, -1, :]  # [vocab_size]
+
+        # 4. 采样第一个 token
+        next_token_id = self.sampler.sample(
+            next_token_logits,
+            temperature=request.temperature,
+            top_k=request.top_k,
+            top_p=request.top_p,
+        )
+
+        # 5. 计算 log 概率
+        probs = torch.softmax(next_token_logits, dim=-1)
+        logprob = torch.log(probs[next_token_id]).item()
+
+        # 6. 添加到序列
+        sequence.add_token(next_token_id, logprob)
+
+        if verbose:
+            print(f"Generated token {sequence.num_generated_tokens}: {next_token_id}")
+
+        # 7. 检查停止条件
+        if request.stop_tokens and next_token_id in request.stop_tokens:
+            sequence.mark_finished("stop_token")
+            return sequence
+
+        # 8. Decode 阶段：自回归生成循环
         while not sequence.finished:
             # 检查是否达到最大长度
             if sequence.num_generated_tokens >= request.max_tokens:
                 sequence.mark_finished("max_tokens")
                 break
 
-            # 3. 获取当前完整序列
-            input_ids = sequence.all_token_ids.unsqueeze(0)
-            # input_ids 已经在正确的设备上（因为 sequence 内部已确保）
+            # 9. 只用最后生成的 token 作为输入
+            input_ids = torch.tensor([[next_token_id]], device=self.device)
 
-            # 4. Forward pass
+            # 10. Forward pass with cache
             with torch.no_grad():
-                logits = self.model(input_ids)  # [1, seq_len, vocab_size]
+                if use_cache:
+                    logits, past_key_values = self.model(
+                        input_ids, past_key_values=sequence.past_key_values, use_cache=True
+                    )
+                    sequence.past_key_values = past_key_values
+                else:
+                    # 不使用 cache，需要传入完整序列
+                    input_ids = sequence.all_token_ids.unsqueeze(0)
+                    logits, _ = self.model(input_ids, use_cache=False)
 
-            # 5. 获取最后一个 token 的 logits
+            # 11. 获取最后一个 token 的 logits
             next_token_logits = logits[0, -1, :]  # [vocab_size]
 
-            # 6. 采样下一个 token
+            # 12. 采样下一个 token
             next_token_id = self.sampler.sample(
                 next_token_logits,
                 temperature=request.temperature,
@@ -66,17 +111,17 @@ class Generator:
                 top_p=request.top_p,
             )
 
-            # 7. 计算 log 概率
+            # 13. 计算 log 概率
             probs = torch.softmax(next_token_logits, dim=-1)
             logprob = torch.log(probs[next_token_id]).item()
 
-            # 8. 添加到序列
+            # 14. 添加到序列
             sequence.add_token(next_token_id, logprob)
 
             if verbose:
                 print(f"Generated token {sequence.num_generated_tokens}: {next_token_id}")
 
-            # 9. 检查停止条件
+            # 15. 检查停止条件
             if request.stop_tokens and next_token_id in request.stop_tokens:
                 sequence.mark_finished("stop_token")
                 break

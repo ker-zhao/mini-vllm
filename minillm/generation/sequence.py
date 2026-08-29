@@ -17,6 +17,7 @@ class Sequence:
         logprobs: 每个 token 的 log 概率
         finished: 是否完成生成
         finish_reason: 完成原因 (max_tokens/stop_token/eos)
+        past_key_values: KV Cache，每层的 (key, value) tuple
     """
 
     request_id: str
@@ -25,6 +26,7 @@ class Sequence:
     logprobs: list[float] = field(default_factory=list)
     finished: bool = False
     finish_reason: str | None = None
+    past_key_values: list[tuple[torch.Tensor, torch.Tensor]] | None = None
 
     @property
     def all_token_ids(self) -> torch.Tensor:

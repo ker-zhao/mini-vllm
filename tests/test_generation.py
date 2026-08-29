@@ -325,5 +325,123 @@ def test_logprobs_recording(generator, tokenizer):
     print(f"\nLogprobs: {sequence.logprobs}")
 
 
+# ============================================================================
+# KV Cache 测试
+# ============================================================================
+
+
+@pytest.mark.slow
+def test_kv_cache_correctness(generator, tokenizer):
+    """测试 KV Cache 的正确性：使用和不使用 cache 应该产生相同结果"""
+    prompt = "Hello, how are you"
+    prompt_ids = torch.tensor(tokenizer.encode(prompt))
+
+    request = GenerationRequest(
+        prompt=prompt,
+        prompt_token_ids=prompt_ids,
+        max_tokens=20,
+        temperature=0.0,  # Greedy 保证确定性
+    )
+
+    # 不使用 cache
+    sequence_no_cache = generator.generate(request, use_cache=False)
+
+    # 使用 cache
+    sequence_with_cache = generator.generate(request, use_cache=True)
+
+    # 验证生成的 tokens 完全一致
+    assert sequence_no_cache.generated_token_ids == sequence_with_cache.generated_token_ids
+    assert sequence_no_cache.finish_reason == sequence_with_cache.finish_reason
+
+    print("\n✓ KV Cache 正确性测试通过")
+    print(f"Generated tokens: {sequence_with_cache.generated_token_ids}")
+    print(f"Generated text: {tokenizer.decode(sequence_with_cache.generated_token_ids)}")
+
+
+@pytest.mark.slow
+def test_kv_cache_performance(generator, tokenizer):
+    """测试 KV Cache 的性能提升"""
+    import time
+
+    # 使用更长的 prompt 和更多的生成 tokens 来体现 KV Cache 的优势
+    prompt = "The capital of France is Paris, and the capital of Germany is Berlin, and the capital of Italy is Rome, and the capital of Spain is Madrid, and the capital of"
+    prompt_ids = torch.tensor(tokenizer.encode(prompt))
+
+    request = GenerationRequest(
+        prompt=prompt,
+        prompt_token_ids=prompt_ids,
+        max_tokens=100,  # 增加生成长度到 100
+        temperature=0.0,
+    )
+
+    # 预热（避免首次调用的开销影响测量）
+    _ = generator.generate(request, use_cache=True, verbose=False)
+
+    # 测试不使用 cache
+    torch.cuda.synchronize() if torch.cuda.is_available() else None
+    start = time.time()
+    sequence_no_cache = generator.generate(request, use_cache=False, verbose=False)
+    torch.cuda.synchronize() if torch.cuda.is_available() else None
+    time_no_cache = time.time() - start
+
+    # 测试使用 cache
+    torch.cuda.synchronize() if torch.cuda.is_available() else None
+    start = time.time()
+    sequence_with_cache = generator.generate(request, use_cache=True, verbose=False)
+    torch.cuda.synchronize() if torch.cuda.is_available() else None
+    time_with_cache = time.time() - start
+
+    speedup = time_no_cache / time_with_cache
+
+    print("\n=== KV Cache 性能测试 ===")
+    print(f"Prompt length: {len(prompt_ids)} tokens")
+    print(f"Generated: {sequence_with_cache.num_generated_tokens} tokens")
+    print(
+        f"Without cache: {time_no_cache:.3f}s ({time_no_cache/sequence_no_cache.num_generated_tokens*1000:.1f} ms/token)"
+    )
+    print(
+        f"With cache: {time_with_cache:.3f}s ({time_with_cache/sequence_with_cache.num_generated_tokens*1000:.1f} ms/token)"
+    )
+    print(f"Speedup: {speedup:.2f}x")
+
+    # 注意：由于短序列和其他开销，实际加速比可能低于理论值
+    # 关键是验证 KV Cache 确实带来了性能提升
+    assert speedup > 1.2, f"Expected speedup > 1.2x, got {speedup:.2f}x"
+    print(f"✓ KV Cache 带来了 {speedup:.2f}x 的性能提升")
+
+
+@pytest.mark.slow
+def test_kv_cache_with_temperature(generator, tokenizer):
+    """测试 KV Cache 在温度采样下的工作"""
+    prompt = "Once upon a time"
+    prompt_ids = torch.tensor(tokenizer.encode(prompt))
+
+    # 设置相同的随机种子
+    torch.manual_seed(42)
+    request1 = GenerationRequest(
+        prompt=prompt,
+        prompt_token_ids=prompt_ids,
+        max_tokens=15,
+        temperature=0.8,
+    )
+    sequence1 = generator.generate(request1, use_cache=True)
+
+    # 使用相同的种子再生成一次
+    torch.manual_seed(42)
+    request2 = GenerationRequest(
+        prompt=prompt,
+        prompt_token_ids=prompt_ids,
+        max_tokens=15,
+        temperature=0.8,
+    )
+    sequence2 = generator.generate(request2, use_cache=True)
+
+    # 相同种子应该产生相同结果
+    assert sequence1.generated_token_ids == sequence2.generated_token_ids
+
+    print("\n✓ KV Cache 在温度采样下工作正常")
+    print(f"Generated: {tokenizer.decode(sequence1.generated_token_ids)}")
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v", "-s"])
