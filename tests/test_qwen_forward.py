@@ -47,7 +47,7 @@ def test_qwen_forward_shape(qwen_model):
     input_ids = torch.randint(0, vocab_size, (batch_size, seq_length), device="cuda")
 
     with torch.no_grad():
-        logits = model(input_ids)
+        logits, _ = model(input_ids)
 
     # 检查输出形状
     assert logits.shape == (
@@ -72,7 +72,7 @@ def test_single_token(qwen_model):
     input_ids = torch.tensor([[1]], device="cuda")  # 单个 token
 
     with torch.no_grad():
-        logits = model(input_ids)
+        logits, _ = model(input_ids)
 
     assert logits.shape == (1, 1, vocab_size)
 
@@ -93,7 +93,7 @@ def test_different_seq_lengths(qwen_model):
         input_ids = torch.randint(0, vocab_size, (1, seq_length), device="cuda")
 
         with torch.no_grad():
-            logits = model(input_ids)
+            logits, _ = model(input_ids)
 
         assert logits.shape == (1, seq_length, vocab_size), f"Failed for seq_length={seq_length}"
 
@@ -111,7 +111,7 @@ def test_batch_processing(qwen_model):
     input_ids = torch.randint(0, vocab_size, (batch_size, seq_length), device="cuda")
 
     with torch.no_grad():
-        logits = model(input_ids)
+        logits, _ = model(input_ids)
 
     assert logits.shape == (batch_size, seq_length, vocab_size)
 
@@ -132,7 +132,7 @@ def test_simple_generation(qwen_model):
 
     with torch.no_grad():
         for _ in range(max_new_tokens):
-            logits = model(input_ids)
+            logits, _ = model(input_ids)
             next_token = logits[0, -1, :].argmax()
             generated.append(next_token.item())
 
@@ -161,7 +161,7 @@ def test_with_attention_mask(qwen_model):
     attention_mask[0, 5:] = 0  # mask 掉后半部分
 
     with torch.no_grad():
-        logits = model(input_ids, attention_mask=attention_mask)
+        logits, _ = model(input_ids, attention_mask=attention_mask)
 
     assert logits.shape == (batch_size, seq_length, vocab_size)
 
@@ -202,7 +202,8 @@ def test_causal_mask_generation(qwen_model):
     seq_length = 5
     device = torch.device("cuda")
 
-    mask = model._make_causal_mask(seq_length, device)
+    # 新签名：_make_causal_mask(query_length, key_length, device)
+    mask = model._make_causal_mask(seq_length, seq_length, device)
 
     # 检查形状
     assert mask.shape == (1, 1, seq_length, seq_length)
