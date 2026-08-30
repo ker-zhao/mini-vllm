@@ -8,7 +8,7 @@ from minillm.models.qwen3_5.attention import Qwen3_5Attention
 from minillm.models.qwen3_5.mlp import Qwen3_5MLP
 
 
-class Qwen3_5DecoderLayer(nn.Module):  # noqa: N801
+class Qwen3_5DecoderLayer(nn.Module):
     """
     Qwen3.5 的 Decoder Layer
 

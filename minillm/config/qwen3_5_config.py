@@ -2,7 +2,7 @@ from dataclasses import dataclass, field
 
 
 @dataclass
-class Qwen3_5Config:  # noqa: N801
+class Qwen3_5Config:
     """Qwen3.5 模型配置类（仅文本模型）"""
 
     # 基础信息

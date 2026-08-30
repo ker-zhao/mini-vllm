@@ -54,7 +54,7 @@ def apply_rotary_pos_emb(
     return q_embed, k_embed
 
 
-class Qwen3_5TextRotaryEmbedding(nn.Module):  # noqa: N801
+class Qwen3_5TextRotaryEmbedding(nn.Module):
     """
     Qwen3.5 文本模型的旋转位置编码（RoPE）
 

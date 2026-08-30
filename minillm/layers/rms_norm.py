@@ -2,7 +2,7 @@ import torch
 import torch.nn as nn
 
 
-class Qwen3_5RMSNorm(nn.Module):  # noqa: N801
+class Qwen3_5RMSNorm(nn.Module):
     """
     Qwen3.5 RMSNorm 实现
 

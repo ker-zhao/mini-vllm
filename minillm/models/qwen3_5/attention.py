@@ -24,7 +24,7 @@ def repeat_kv(hidden_states: torch.Tensor, n_rep: int) -> torch.Tensor:
     return hidden_states.reshape(batch, num_key_value_heads * n_rep, slen, head_dim)
 
 
-class Qwen3_5Attention(nn.Module):  # noqa: N801
+class Qwen3_5Attention(nn.Module):
     """
     Qwen3.5 的多头注意力机制
 

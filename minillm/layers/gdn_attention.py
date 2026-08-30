@@ -1,6 +1,6 @@
 import torch
 import torch.nn as nn
-import torch.nn.functional as F  # noqa: N812
+import torch.nn.functional as F
 
 from minillm.config.qwen3_5_config import Qwen3_5Config
 
@@ -21,7 +21,7 @@ def l2norm(x: torch.Tensor, dim: int = -1, eps: float = 1e-6) -> torch.Tensor:
     return x * inv_norm
 
 
-class Qwen3_5RMSNormGated(nn.Module):  # noqa: N801
+class Qwen3_5RMSNormGated(nn.Module):
     """
     带门控的 RMSNorm
 
@@ -206,7 +206,7 @@ def torch_chunk_gated_delta_rule(
     return core_attn_out, last_recurrent_state
 
 
-class Qwen3_5GatedDeltaNet(nn.Module):  # noqa: N801
+class Qwen3_5GatedDeltaNet(nn.Module):
     """
     Qwen3.5 的 Gated Delta Network（线性注意力）
 
@@ -243,7 +243,7 @@ class Qwen3_5GatedDeltaNet(nn.Module):  # noqa: N801
         self.dt_bias = nn.Parameter(torch.ones(self.num_v_heads))
 
         # A 参数（衰减因子）
-        A = torch.empty(self.num_v_heads).uniform_(0.01, 16)  # noqa: N806
+        A = torch.empty(self.num_v_heads).uniform_(0.01, 16)
         self.A_log = nn.Parameter(torch.log(A))
 
         # 门控 RMSNorm

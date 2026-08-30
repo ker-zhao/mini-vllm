@@ -1,6 +1,6 @@
 import torch
 import torch.nn as nn
-import torch.nn.functional as F  # noqa: N812
+import torch.nn.functional as F
 
 from minillm.config.qwen3_5_config import Qwen3_5Config
 
@@ -13,7 +13,7 @@ ACT2FN = {
 }
 
 
-class Qwen3_5MLP(nn.Module):  # noqa: N801
+class Qwen3_5MLP(nn.Module):
     """
     Qwen3.5 的 MLP 层（SwiGLU 架构）
 

@@ -7,7 +7,7 @@ from minillm.layers.rotary_embedding import Qwen3_5TextRotaryEmbedding
 from minillm.models.qwen3_5.decoder import Qwen3_5DecoderLayer
 
 
-class Qwen3_5Model(nn.Module):  # noqa: N801
+class Qwen3_5Model(nn.Module):
     """
     Qwen3.5 基础模型（不含 LM Head）
     """
@@ -101,7 +101,7 @@ class Qwen3_5Model(nn.Module):  # noqa: N801
         return hidden_states, new_kv_caches
 
 
-class Qwen3_5ForCausalLM(nn.Module):  # noqa: N801
+class Qwen3_5ForCausalLM(nn.Module):
     """
     Qwen3.5 用于因果语言建模的完整模型
     """
