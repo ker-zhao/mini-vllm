@@ -1,0 +1,39 @@
+{
+  "test_cases": [
+    {
+      "name": "简单问候",
+      "prompt": "你好",
+      "max_tokens": 20,
+      "temperature": 0.0,
+      "description": "测试基本的问候语生成"
+    },
+    {
+      "name": "数学问题",
+      "prompt": "1加1等于",
+      "max_tokens": 10,
+      "temperature": 0.0,
+      "description": "测试简单的数学推理"
+    },
+    {
+      "name": "常识问答",
+      "prompt": "太阳从哪边升起？",
+      "max_tokens": 15,
+      "temperature": 0.0,
+      "description": "测试基本常识问答"
+    },
+    {
+      "name": "句子续写",
+      "prompt": "今天天气很好，",
+      "max_tokens": 20,
+      "temperature": 0.0,
+      "description": "测试自然语言续写"
+    },
+    {
+      "name": "编程概念",
+      "prompt": "Python是一种",
+      "max_tokens": 20,
+      "temperature": 0.0,
+      "description": "测试编程相关知识"
+    }
+  ]
+}
