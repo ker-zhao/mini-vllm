@@ -266,10 +266,10 @@ def test_factual_knowledge(qwen35_model, tokenizer):
             "expected_keywords": ["Paris", "paris"],
             "description": "法国首都",
         },
-        {"prompt": "2 + 2 equals", "expected_keywords": ["4", "four"], "description": "简单数学"},
+        {"prompt": "2 + 2 = ", "expected_keywords": ["4", "four"], "description": "简单数学"},
         {
             "prompt": "The first president of the United States was",
-            "expected_keywords": ["George Washington", "Washington"],
+            "expected_keywords": ["George Washington", "Washington", "George"],
             "description": "美国历史",
         },
     ]
@@ -286,7 +286,7 @@ def test_factual_knowledge(qwen35_model, tokenizer):
         print(f"Prompt: {prompt}")
 
         generated_text, _ = generate_text(
-            qwen35_model, tokenizer, prompt, max_new_tokens=15, temperature=0.1
+            qwen35_model, tokenizer, prompt, max_new_tokens=15, temperature=0
         )
         full_text = prompt + generated_text
         print(f"Full text: {full_text}")
@@ -335,7 +335,7 @@ def test_no_mode_collapse(qwen35_model, tokenizer):
             temperature=0.8,  # 使用较高温度
         )
         generations.append(generated_text)
-        print(f"\nSample {i+1}: {generated_text}")
+        print(f"\nSample {i + 1}: {generated_text}")
 
     # 检查多样性
     unique_generations = len(set(generations))

@@ -58,6 +58,10 @@ class Sampler:
         # 获取 top-k
         top_k_logits, top_k_indices = torch.topk(logits, k)
 
+        # temperature=0 时使用贪婪采样
+        if temperature == 0.0:
+            return int(top_k_indices[0].item())
+
         # 应用温度并 softmax
         top_k_logits = top_k_logits / temperature
         probs = torch.nn.functional.softmax(top_k_logits, dim=-1)
@@ -79,6 +83,10 @@ class Sampler:
         Returns:
             token_id
         """
+        # temperature=0 时使用贪婪采样
+        if temperature == 0.0:
+            return Sampler.greedy_sample(logits)
+
         # 应用温度
         logits = logits / temperature
         probs = torch.nn.functional.softmax(logits, dim=-1)

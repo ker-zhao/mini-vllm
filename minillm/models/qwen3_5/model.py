@@ -166,26 +166,38 @@ class Qwen3_5ForCausalLM(nn.Module):
         Args:
             input_ids: [batch, seq_len] 输入 token IDs
             max_new_tokens: 最大生成 token 数
-            temperature: 温度参数
+            temperature: 温度参数（0 表示贪婪采样）
             top_k: Top-K 采样
 
         Returns:
             generated_ids: [batch, seq_len + max_new_tokens]
         """
         generated_ids = input_ids
+        use_sampling = temperature > 0
 
         # Prefill 阶段
         logits, kv_caches = self(input_ids)
-        next_token_logits = logits[:, -1, :] / temperature
+        next_token_logits = logits[:, -1, :]
 
         # 采样下一个 token
-        if top_k is not None:
-            top_k_logits, top_k_indices = torch.topk(next_token_logits, top_k)
-            next_token_logits = torch.full_like(next_token_logits, float("-inf"))
-            next_token_logits.scatter_(1, top_k_indices, top_k_logits)
+        if use_sampling:
+            next_token_logits = next_token_logits / temperature
 
-        probs = torch.softmax(next_token_logits, dim=-1)
-        next_token = torch.multinomial(probs, num_samples=1)
+            if top_k is not None:
+                top_k_logits, top_k_indices = torch.topk(next_token_logits, top_k)
+                next_token_logits = torch.full_like(next_token_logits, float("-inf"))
+                next_token_logits.scatter_(1, top_k_indices, top_k_logits)
+
+            probs = torch.softmax(next_token_logits, dim=-1)
+            next_token = torch.multinomial(probs, num_samples=1)
+        else:
+            # 贪婪采样
+            if top_k is not None:
+                top_k_logits, top_k_indices = torch.topk(next_token_logits, top_k)
+                next_token = top_k_indices[:, :1]
+            else:
+                next_token = next_token_logits.argmax(dim=-1, keepdim=True)
+
         generated_ids = torch.cat([generated_ids, next_token], dim=1)
 
         # Decode 阶段（逐个生成）
@@ -195,15 +207,26 @@ class Qwen3_5ForCausalLM(nn.Module):
                 kv_caches=kv_caches,
             )
 
-            next_token_logits = logits[:, -1, :] / temperature
+            next_token_logits = logits[:, -1, :]
 
-            if top_k is not None:
-                top_k_logits, top_k_indices = torch.topk(next_token_logits, top_k)
-                next_token_logits = torch.full_like(next_token_logits, float("-inf"))
-                next_token_logits.scatter_(1, top_k_indices, top_k_logits)
+            if use_sampling:
+                next_token_logits = next_token_logits / temperature
 
-            probs = torch.softmax(next_token_logits, dim=-1)
-            next_token = torch.multinomial(probs, num_samples=1)
+                if top_k is not None:
+                    top_k_logits, top_k_indices = torch.topk(next_token_logits, top_k)
+                    next_token_logits = torch.full_like(next_token_logits, float("-inf"))
+                    next_token_logits.scatter_(1, top_k_indices, top_k_logits)
+
+                probs = torch.softmax(next_token_logits, dim=-1)
+                next_token = torch.multinomial(probs, num_samples=1)
+            else:
+                # 贪婪采样
+                if top_k is not None:
+                    top_k_logits, top_k_indices = torch.topk(next_token_logits, top_k)
+                    next_token = top_k_indices[:, :1]
+                else:
+                    next_token = next_token_logits.argmax(dim=-1, keepdim=True)
+
             generated_ids = torch.cat([generated_ids, next_token], dim=1)
 
         return generated_ids
