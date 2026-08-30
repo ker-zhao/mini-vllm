@@ -2,6 +2,7 @@
 
 __version__ = "0.1.0"
 
-from .model_loader import load_model
+# 暂时注释掉，避免导入错误
+# from .model_loader import load_model
 
-__all__ = ["load_model"]
+__all__: list[str] = []
