@@ -116,10 +116,10 @@ def load_weights_from_hf(
     Returns:
         (loaded_count, total_count, missing_keys)
     """
-    print(f"\n{'='*80}")
+    print(f"\n{'=' * 80}")
     print("从 HuggingFace checkpoint 加载权重")
     print(f"路径: {hf_model_path}")
-    print(f"{'='*80}\n")
+    print(f"{'=' * 80}\n")
 
     # 加载 HuggingFace 模型的 state_dict
     hf_model_path = Path(hf_model_path)
@@ -192,9 +192,13 @@ def load_weights_from_hf(
     loaded_count = 0
     missing_keys = []
     shape_mismatch = []
+    used_hf_keys = set()  # 记录已使用的 HF 参数
+    loaded_keys = set()
 
     for hf_key, mini_key in full_mapping.items():
         if hf_key in hf_state_dict:
+            used_hf_keys.add(hf_key)  # 标记为已使用
+            loaded_keys.add(mini_key)
             if mini_key in mini_state_dict:
                 hf_weight = hf_state_dict[hf_key]
                 mini_weight = mini_state_dict[mini_key]
@@ -219,12 +223,18 @@ def load_weights_from_hf(
             if verbose:
                 print(f"⚠️  HuggingFace 中找不到: {hf_key}")
 
+    # 找出miniLLM中存在但未加载的参数
+    unloaded_mini_keys = set(mini_state_dict.keys()) - loaded_keys
+
+    # 找出 HF 中存在但未使用的参数
+    unused_hf_keys = set(hf_state_dict.keys()) - used_hf_keys
+
     # 加载权重到模型
     model.load_state_dict(mini_state_dict, strict=strict)
 
-    print(f"\n{'='*80}")
+    print(f"\n{'=' * 80}")
     print("权重加载完成")
-    print(f"{'='*80}")
+    print(f"{'=' * 80}")
     print(f"✅ 成功加载: {loaded_count}/{len(mini_state_dict)} 个参数")
 
     if shape_mismatch:
@@ -237,6 +247,48 @@ def load_weights_from_hf(
         for key in missing_keys[:5]:  # 只显示前5个
             print(f"   {key}")
 
-    print(f"{'='*80}\n")
+    # 显示 miniLLM 中未加载的参数
+    if unloaded_mini_keys:
+        print(f"\n📋 miniLLM 中存在但未加载的参数: {len(unloaded_mini_keys)} 个")
+        print(f"{'=' * 80}")
+        for key in sorted(unloaded_mini_keys):
+            shape = mini_state_dict[key].shape
+            print(f"  - {key}: {shape}")
+
+    # 显示 HF 中未使用的参数
+    if unused_hf_keys:
+        print(f"\n📋 HuggingFace 中存在但未映射到 miniLLM 的参数: {len(unused_hf_keys)} 个")
+        print(f"{'=' * 80}")
+
+        # 按类别分组显示
+        categorized: dict[str, list[str]] = {"visual": [], "MTP": [], "bias": [], "other": []}
+
+        for key in sorted(unused_hf_keys):
+            if "visual." in key:
+                categorized["visual"].append(key)
+            elif "mtp." in key:
+                categorized["MTP"].append(key)  # Multi Token Prediction
+            elif "bias" in key:
+                categorized["bias"].append(key)
+            else:
+                categorized["other"].append(key)
+
+        for category, keys in categorized.items():
+            if keys:
+                print(f"\n[{category}] ({len(keys)} 个):")
+                for key in keys[:10]:
+                    shape = hf_state_dict[key].shape
+                    print(f"  - {key}: {shape}")
+                if len(keys) > 10:
+                    print(f"  ... 还有 {len(keys) - 10} 个参数")
+
+    print(f"\n{'=' * 80}\n")
+
+    # 打印hf_state_dict中存在的全部key和shape
+    # print("HuggingFace 中存在的全部key和shape:")
+    # for key in sorted(hf_state_dict.keys()):
+    #     shape = hf_state_dict[key].shape
+    #     print(f"  - {key}: {shape}")
+    # print(f"\n{'=' * 80}\n")
 
     return loaded_count, len(mini_state_dict), missing_keys
