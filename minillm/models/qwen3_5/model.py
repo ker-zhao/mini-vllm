@@ -1,3 +1,5 @@
+from collections.abc import Generator
+
 import torch
 import torch.nn as nn
 
@@ -5,6 +7,9 @@ from minillm.config.qwen3_5_config import Qwen3_5Config
 from minillm.layers.rms_norm import Qwen3_5RMSNorm
 from minillm.layers.rotary_embedding import Qwen3_5TextRotaryEmbedding
 from minillm.models.qwen3_5.decoder import Qwen3_5DecoderLayer
+from minillm.utils.logger import init_logger
+
+logger = init_logger(__name__)
 
 
 class Qwen3_5Model(nn.Module):
@@ -119,6 +124,85 @@ class Qwen3_5ForCausalLM(nn.Module):
         # 是否共享权重
         if config.tie_word_embeddings:
             self.lm_head.weight = self.model.embed_tokens.weight
+
+        # 构建权重映射（用于 DefaultModelLoader）
+        self._build_weight_mapping()
+
+    def _build_weight_mapping(self) -> None:
+        """构建 HuggingFace 到 miniLLM 的权重映射"""
+        from .loader import create_layer_mapping, create_weight_mapping
+
+        self._weight_mapping = create_weight_mapping()
+
+        # 为每一层生成映射
+        for layer_idx in range(self.config.num_hidden_layers):
+            layer_type = self.config.layer_types[layer_idx]
+            layer_mapping = create_layer_mapping(layer_idx, layer_type)
+            self._weight_mapping.update(layer_mapping)
+
+    def _map_weight_name(self, hf_name: str) -> str | None:
+        """
+        HuggingFace 权重名 → miniLLM 参数名
+
+        Args:
+            hf_name: HuggingFace 权重名称
+
+        Returns:
+            miniLLM 参数名，如果不需要该权重则返回 None
+        """
+        # 使用预构建的映射
+        return self._weight_mapping.get(hf_name, None)
+
+    def _get_parameter_by_name(self, name: str) -> nn.Parameter:
+        """根据名称获取参数"""
+        parts = name.split(".")
+        obj = self
+        for part in parts:
+            obj = obj[int(part)] if part.isdigit() else getattr(obj, part)
+        return obj  # type: ignore[return-value]
+
+    def load_weights(
+        self, weights_iterator: Generator[tuple[str, torch.Tensor], None, None]
+    ) -> set[str]:
+        """
+        加载权重（兼容 DefaultModelLoader 接口）
+
+        Args:
+            weights_iterator: 权重迭代器 (hf_name, tensor)
+
+        Returns:
+            已加载的参数名集合
+        """
+        loaded_params = set()
+
+        for hf_name, tensor in weights_iterator:
+            # 映射权重名称
+            our_name = self._map_weight_name(hf_name)
+
+            if our_name is None:
+                # 跳过不需要的权重（如 visual, mtp 等）
+                continue
+
+            # 获取对应的参数
+            try:
+                param = self._get_parameter_by_name(our_name)
+            except (AttributeError, KeyError):
+                logger.warning(f"Parameter not found: {our_name} (from {hf_name})")
+                continue
+
+            # 检查形状
+            if param.shape != tensor.shape:
+                logger.warning(
+                    f"Shape mismatch for {our_name}: "
+                    f"expected {param.shape}, got {tensor.shape}, skipping"
+                )
+                continue
+
+            # 复制权重
+            param.data.copy_(tensor)
+            loaded_params.add(our_name)
+
+        return loaded_params
 
     def forward(
         self,

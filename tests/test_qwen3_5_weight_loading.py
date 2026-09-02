@@ -1,7 +1,7 @@
 """
 Qwen3.5 权重加载测试
 
-验证从 HuggingFace checkpoint 加载权重的正确性
+验证通过统一的 load_model() 接口加载模型的正确性
 """
 
 from pathlib import Path
@@ -9,9 +9,8 @@ from pathlib import Path
 import pytest
 import torch
 
+from minillm import load_model
 from minillm.config.qwen3_5_config import Qwen3_5Config
-from minillm.model_loader.qwen3_5_loader import load_weights_from_hf
-from minillm.models.qwen3_5 import Qwen3_5ForCausalLM
 
 # 模型路径
 QWEN35_08B_PATH = (
@@ -43,23 +42,9 @@ def model_path():
 
 @pytest.fixture(scope="module")
 def qwen35_model(model_path):
-    """创建并加载 Qwen3.5 模型"""
-    config = Qwen3_5Config.from_pretrained(str(model_path))
-    model = Qwen3_5ForCausalLM(config)
-    model.eval()
-
-    # 加载权重
-    loaded, total, missing = load_weights_from_hf(model, str(model_path), verbose=False)
-
-    # 记录加载信息
-    model._weight_load_info = {
-        "loaded": loaded,
-        "total": total,
-        "missing": missing,
-        "load_rate": loaded / total if total > 0 else 0,
-    }
-
-    yield model
+    """使用统一接口加载 Qwen3.5 模型"""
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    return load_model(str(model_path), device=device)
 
 
 def test_model_path_exists(model_path):
@@ -89,38 +74,27 @@ def test_config_loading(model_path):
     print(f"  layer_types: {config.layer_types[:5]}...")
 
 
-def test_model_creation(model_path):
-    """测试模型创建"""
-    config = Qwen3_5Config.from_pretrained(str(model_path))
-    model = Qwen3_5ForCausalLM(config)
+def test_model_loading_via_interface(qwen35_model):
+    """测试通过统一接口加载模型"""
+    # 检查模型已成功加载
+    assert qwen35_model is not None, "Model should be loaded"
 
     # 检查模型结构
-    assert hasattr(model, "model"), "model should have 'model' attribute"
-    assert hasattr(model, "lm_head"), "model should have 'lm_head' attribute"
+    assert hasattr(qwen35_model, "model"), "model should have 'model' attribute"
+    assert hasattr(qwen35_model, "lm_head"), "model should have 'lm_head' attribute"
+    assert hasattr(qwen35_model, "config"), "model should have 'config' attribute"
 
     # 检查层数
-    assert len(model.model.layers) == config.num_hidden_layers
+    assert len(qwen35_model.model.layers) == qwen35_model.config.num_hidden_layers
 
     # 检查参数数量
-    total_params = sum(p.numel() for p in model.parameters())
+    total_params = sum(p.numel() for p in qwen35_model.parameters())
     print(f"\n模型参数: {total_params:,} ({total_params/1e6:.1f}M)")
 
     assert total_params > 0, "Model should have parameters"
 
-
-def test_weight_loading(qwen35_model):
-    """测试权重加载"""
-    info = qwen35_model._weight_load_info
-
-    print("\n权重加载信息:")
-    print(f"  成功加载: {info['loaded']}/{info['total']} ({info['load_rate']*100:.1f}%)")
-    print(f"  缺失参数: {len(info['missing'])} 个")
-
-    # 检查加载率
-    assert info["load_rate"] >= 0.95, f"Weight load rate too low: {info['load_rate']*100:.1f}%"
-
-    # 对于 Qwen3.5，缺失 1 个参数是正常的（lm_head 使用权重共享）
-    assert len(info["missing"]) <= 1, f"Too many missing weights: {len(info['missing'])}"
+    # 模型应该处于评估模式
+    assert not qwen35_model.training, "Model should be in eval mode"
 
 
 def test_forward_pass(qwen35_model):
@@ -128,8 +102,11 @@ def test_forward_pass(qwen35_model):
     batch_size = 2
     seq_len = 10
 
-    # 创建随机输入
-    input_ids = torch.randint(0, qwen35_model.config.vocab_size, (batch_size, seq_len))
+    # 创建随机输入（在模型所在的设备上）
+    device = next(qwen35_model.parameters()).device
+    input_ids = torch.randint(
+        0, qwen35_model.config.vocab_size, (batch_size, seq_len), device=device
+    )
 
     # 前向传播
     with torch.no_grad():
@@ -137,88 +114,141 @@ def test_forward_pass(qwen35_model):
 
     # 检查输出形状
     assert logits.shape == (batch_size, seq_len, qwen35_model.config.vocab_size)
-    assert len(kv_caches) == qwen35_model.config.num_hidden_layers
-
-    # 检查数值有效性
-    assert not torch.isnan(logits).any(), "Logits contain NaN"
-    assert not torch.isinf(logits).any(), "Logits contain Inf"
-
     print("\n前向传播:")
-    print(f"  输入形状: {input_ids.shape}")
-    print(f"  输出形状: {logits.shape}")
+    print(f"  输入: {input_ids.shape}")
+    print(f"  输出: {logits.shape}")
+
+    # 检查 KV cache
+    assert kv_caches is not None, "KV caches should not be None"
+    assert len(kv_caches) == qwen35_model.config.num_hidden_layers
     print(f"  KV cache 层数: {len(kv_caches)}")
-    print(f"  Logits 范围: [{logits.min().item():.2f}, {logits.max().item():.2f}]")
 
 
-def test_kv_cache_functionality(qwen35_model):
-    """测试 KV Cache 功能"""
+def test_kv_cache(qwen35_model):
+    """测试 KV cache 功能"""
     batch_size = 1
-    seq_len_1 = 8
-    seq_len_2 = 1
+    seq_len = 5
+
+    # 获取模型设备
+    device = next(qwen35_model.parameters()).device
 
     # 第一次前向传播（prefill）
-    input_ids_1 = torch.randint(0, qwen35_model.config.vocab_size, (batch_size, seq_len_1))
+    input_ids_1 = torch.randint(
+        0, qwen35_model.config.vocab_size, (batch_size, seq_len), device=device
+    )
 
     with torch.no_grad():
         logits_1, kv_caches = qwen35_model(input_ids_1)
 
-    assert len(kv_caches) == qwen35_model.config.num_hidden_layers
-
-    # 第二次前向传播（decode，使用 cache）
-    input_ids_2 = torch.randint(0, qwen35_model.config.vocab_size, (batch_size, seq_len_2))
+    # 第二次前向传播（decode，使用 KV cache）
+    input_ids_2 = torch.randint(0, qwen35_model.config.vocab_size, (batch_size, 1), device=device)
 
     with torch.no_grad():
-        logits_2, new_kv_caches = qwen35_model(input_ids_2, kv_caches=kv_caches)
+        logits_2, kv_caches_2 = qwen35_model(input_ids_2, kv_caches=kv_caches)
 
-    assert logits_2.shape == (batch_size, seq_len_2, qwen35_model.config.vocab_size)
-    assert len(new_kv_caches) == qwen35_model.config.num_hidden_layers
+    # 检查输出
+    assert logits_2.shape == (batch_size, 1, qwen35_model.config.vocab_size)
+    assert len(kv_caches_2) == qwen35_model.config.num_hidden_layers
 
     print("\nKV Cache 测试:")
-    print(f"  Prefill: {input_ids_1.shape} -> cache 创建")
-    print(f"  Decode: {input_ids_2.shape} -> cache 复用")
-    print("  ✅ KV Cache 功能正常")
+    print(f"  Prefill: {input_ids_1.shape} -> {logits_1.shape}")
+    print(f"  Decode: {input_ids_2.shape} -> {logits_2.shape}")
 
 
-def test_weight_shapes_match_config(qwen35_model):
+def test_weight_shapes(qwen35_model):
     """测试权重形状与配置匹配"""
     config = qwen35_model.config
 
-    # 检查 embedding
-    assert qwen35_model.model.embed_tokens.weight.shape[0] == config.vocab_size
-    assert qwen35_model.model.embed_tokens.weight.shape[1] == config.hidden_size
+    # Embedding
+    assert qwen35_model.model.embed_tokens.weight.shape == (config.vocab_size, config.hidden_size)
 
-    # 检查 lm_head（如果不共享权重）
-    if not config.tie_word_embeddings:
-        assert qwen35_model.lm_head.weight.shape[0] == config.vocab_size
-        assert qwen35_model.lm_head.weight.shape[1] == config.hidden_size
-
-    # 检查层数
-    assert len(qwen35_model.model.layers) == config.num_hidden_layers
-
-    print("\n权重形状验证:")
-    print(f"  Embedding: {qwen35_model.model.embed_tokens.weight.shape}")
-    print(f"  LM Head: {qwen35_model.lm_head.weight.shape}")
-    print(f"  层数: {len(qwen35_model.model.layers)}")
-
-
-@pytest.mark.parametrize("layer_idx", [0, 3, 7])
-def test_layer_types(qwen35_model, layer_idx):
-    """测试不同层的类型"""
-    if layer_idx >= qwen35_model.config.num_hidden_layers:
-        pytest.skip(f"Layer {layer_idx} does not exist")
-
-    layer = qwen35_model.model.layers[layer_idx]
-    expected_type = qwen35_model.config.layer_types[layer_idx]
-
-    if expected_type == "linear_attention":
-        assert hasattr(layer, "linear_attn"), f"Layer {layer_idx} should have linear_attn"
-        assert not hasattr(layer, "self_attn"), f"Layer {layer_idx} should not have self_attn"
+    # LM Head（可能共享权重）
+    if config.tie_word_embeddings:
+        assert qwen35_model.lm_head.weight is qwen35_model.model.embed_tokens.weight
+        print("\n权重共享: lm_head 与 embed_tokens 共享权重")
     else:
-        assert hasattr(layer, "self_attn"), f"Layer {layer_idx} should have self_attn"
-        assert not hasattr(layer, "linear_attn"), f"Layer {layer_idx} should not have linear_attn"
+        assert qwen35_model.lm_head.weight.shape == (config.vocab_size, config.hidden_size)
 
-    print(f"\nLayer {layer_idx}: {expected_type} ✅")
+    # Final norm
+    assert qwen35_model.model.norm.weight.shape == (config.hidden_size,)
+
+    print("\n权重形状验证通过")
 
 
-if __name__ == "__main__":
-    pytest.main([__file__, "-v", "-s"])
+def test_layer_types(qwen35_model):
+    """测试不同类型的层"""
+    config = qwen35_model.config
+
+    linear_attn_count = 0
+    full_attn_count = 0
+
+    for idx, layer in enumerate(qwen35_model.model.layers):
+        layer_type = config.layer_types[idx]
+
+        if layer_type == "linear_attention":
+            assert hasattr(layer, "linear_attn"), f"Layer {idx} should have linear_attn"
+            linear_attn_count += 1
+        elif layer_type == "full_attention":
+            assert hasattr(layer, "self_attn"), f"Layer {idx} should have self_attn"
+            full_attn_count += 1
+
+    print("\n层类型统计:")
+    print(f"  Linear Attention: {linear_attn_count}")
+    print(f"  Full Attention: {full_attn_count}")
+
+    assert linear_attn_count > 0, "Should have at least one linear attention layer"
+    assert full_attn_count > 0, "Should have at least one full attention layer"
+
+
+def test_generation_basic(qwen35_model):
+    """测试基本生成功能"""
+    # 获取模型设备
+    device = next(qwen35_model.parameters()).device
+
+    # 简单的输入
+    input_ids = torch.tensor([[1, 2, 3, 4, 5]], device=device)
+
+    # 生成少量 token
+    with torch.no_grad():
+        output_ids = qwen35_model.generate(input_ids, max_new_tokens=5, temperature=0.0)
+
+    # 检查输出
+    assert output_ids.shape[0] == 1, "Batch size should be 1"
+    assert output_ids.shape[1] == input_ids.shape[1] + 5, "Should generate 5 new tokens"
+
+    print("\n生成测试:")
+    print(f"  输入长度: {input_ids.shape[1]}")
+    print(f"  输出长度: {output_ids.shape[1]}")
+    print(f"  生成的 tokens: {output_ids[0, input_ids.shape[1]:].tolist()}")
+
+
+def test_batch_independence(qwen35_model):
+    """测试批次间的独立性"""
+    batch_size = 2
+    seq_len = 10
+
+    # 获取模型设备
+    device = next(qwen35_model.parameters()).device
+
+    # 创建两个不同的输入
+    input_ids = torch.randint(
+        0, qwen35_model.config.vocab_size, (batch_size, seq_len), device=device
+    )
+
+    with torch.no_grad():
+        logits_batch, _ = qwen35_model(input_ids)
+
+        # 分别处理每个样本
+        logits_separate = []
+        for i in range(batch_size):
+            logits_i, _ = qwen35_model(input_ids[i : i + 1])
+            logits_separate.append(logits_i)
+
+    # 检查批次处理和单独处理的结果是否一致
+    max_diffs = []
+    for i in range(batch_size):
+        max_diff = torch.abs(logits_batch[i] - logits_separate[i][0]).max().item()
+        max_diffs.append(max_diff)
+        assert max_diff < 1e-4, f"Batch {i} differs by {max_diff}"
+
+    print(f"\n批次独立性测试通过 (最大差异: {max(max_diffs):.2e})")

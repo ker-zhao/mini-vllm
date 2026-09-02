@@ -4,7 +4,7 @@ import torch
 import torch.nn as nn
 
 from ..config.model_config import ModelConfig
-from ..models import get_model_class
+from ..models import get_config_class, get_model_class
 from ..utils.logger import init_logger
 from ..utils.path_utils import resolve_model_path, validate_model_directory
 from .exceptions import ModelNotFoundError
@@ -57,11 +57,33 @@ class BaseModelLoader(ABC):
         if not is_valid:
             raise ModelNotFoundError(error_msg)
 
-        # 3. 加载配置
-        model_config = ModelConfig.from_pretrained(model_path)
-        logger.info(
-            f"Loaded config: {model_config.architecture} ({model_config.num_hidden_layers} layers)"
-        )
+        # 3. 加载配置 - 首先读取架构信息，然后使用对应的配置类
+        import json
+        from pathlib import Path
+        from typing import Any
+
+        config_file = Path(model_path) / "config.json"
+        with config_file.open() as f:
+            config_dict = json.load(f)
+
+        architecture = config_dict["architectures"][0]
+
+        # 尝试获取架构特定的配置类
+        config_class: type[Any] | None = get_config_class(architecture)
+
+        if config_class is not None:
+            # 使用架构特定的配置类
+            model_config = config_class.from_pretrained(model_path)
+            logger.info(
+                f"Loaded config using {config_class.__name__}: {architecture} "
+                f"({model_config.num_hidden_layers} layers)"
+            )
+        else:
+            # 回退到通用 ModelConfig
+            model_config = ModelConfig.from_pretrained(model_path)
+            logger.info(
+                f"Loaded config: {model_config.architecture} ({model_config.num_hidden_layers} layers)"
+            )
 
         # 4. 初始化模型结构（CPU上，权重随机）
         model = self._initialize_model(model_config, dtype)
@@ -81,16 +103,28 @@ class BaseModelLoader(ABC):
         logger.info("Model loading complete")
         return model
 
-    def _initialize_model(
-        self, model_config: ModelConfig, dtype: torch.dtype | None = None
-    ) -> nn.Module:
+    def _initialize_model(self, model_config, dtype: torch.dtype | None = None) -> nn.Module:
         """初始化模型结构"""
+        # 获取架构名称（支持不同的配置类）
+        if hasattr(model_config, "architecture"):
+            architecture = model_config.architecture
+        else:
+            # 对于没有 architecture 属性的配置，从类型推断
+            # 例如 Qwen3_5Config -> Qwen3_5ForConditionalGeneration
+            config_class_name = type(model_config).__name__
+            if config_class_name == "Qwen3_5Config":
+                architecture = "Qwen3_5ForConditionalGeneration"
+            else:
+                raise ValueError(
+                    f"Cannot determine architecture from config type: {config_class_name}"
+                )
+
         # 获取模型类
-        model_class = get_model_class(model_config.architecture)
+        model_class = get_model_class(architecture)
 
         # 设置数据类型
         if dtype is None:
-            dtype_str = model_config.torch_dtype
+            dtype_str = getattr(model_config, "torch_dtype", "float16")
             dtype = getattr(torch, dtype_str, torch.float16)
 
         # 实例化模型

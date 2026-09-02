@@ -10,9 +10,7 @@ import pytest
 import torch
 from transformers import AutoTokenizer
 
-from minillm.config.qwen3_5_config import Qwen3_5Config
-from minillm.model_loader.qwen3_5_loader import load_weights_from_hf
-from minillm.models.qwen3_5 import Qwen3_5ForCausalLM
+from minillm import load_model
 
 # 模型路径
 QWEN35_08B_PATH = (
@@ -49,16 +47,9 @@ def tokenizer():
 
 @pytest.fixture(scope="module")
 def qwen35_model(model_path):
-    """加载 Qwen3.5 模型"""
-    config = Qwen3_5Config.from_pretrained(str(model_path))
-    config.tie_word_embeddings = True
-    model = Qwen3_5ForCausalLM(config)
-    model.eval()
-
-    # 加载权重
-    load_weights_from_hf(model, str(model_path), verbose=False)
-
-    return model
+    """加载 Qwen3.5 模型（使用统一接口）"""
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    return load_model(str(model_path), device=device)
 
 
 # ============================================================================
