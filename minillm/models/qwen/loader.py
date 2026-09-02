@@ -8,11 +8,11 @@ from minillm.utils.logger import init_logger
 logger = init_logger(__name__)
 
 
-def load_qwen1_weights(
+def load_qwen_weights(
     model: nn.Module, weights_iterator: Generator[tuple[str, torch.Tensor], None, None]
 ) -> set[str]:
     """
-    加载 Qwen1 权重
+    加载 Qwen 权重
 
     Args:
         model: QWenLMHeadModel 实例
@@ -57,7 +57,7 @@ def map_weight_name(hf_name: str) -> str | None:
     """
     HuggingFace 权重名 → 我们的参数名
 
-    Qwen1 的权重名称映射:
+    Qwen 的权重名称映射:
     - transformer.wte.weight -> wte.weight
     - transformer.h.0.attn.c_attn.weight -> layers.0.self_attn.c_attn.weight
     - transformer.h.0.attn.c_attn.bias -> layers.0.self_attn.c_attn.bias
@@ -87,7 +87,7 @@ def map_weight_name(hf_name: str) -> str | None:
     name = name.replace("attn.c_attn", "self_attn.c_attn")
     name = name.replace("attn.c_proj", "self_attn.c_proj")
 
-    # MLP 权重映射（Qwen1 特殊命名）
+    # MLP 权重映射（Qwen 特殊命名）
     # w1 -> up_proj, w2 -> gate_proj, c_proj -> down_proj
     name = name.replace("mlp.w1", "mlp.up_proj")
     name = name.replace("mlp.w2", "mlp.gate_proj")

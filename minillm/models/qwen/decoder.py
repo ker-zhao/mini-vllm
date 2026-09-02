@@ -4,12 +4,12 @@ import torch.nn as nn
 from minillm.config.model_config import ModelConfig
 from minillm.layers.mlp import SwiGLU_MLP
 from minillm.layers.rms_norm import RMSNorm
-from minillm.models.qwen1.attention import QwenAttention
+from minillm.models.qwen.attention import QwenAttention
 
 
 class QwenDecoderLayer(nn.Module):
     """
-    Qwen1 的 Decoder Layer
+    Qwen 的 Decoder Layer
 
     结构:
     1. residual = hidden_states
@@ -31,7 +31,7 @@ class QwenDecoderLayer(nn.Module):
         # MLP (使用公共的 SwiGLU_MLP!)
         self.mlp = SwiGLU_MLP(
             hidden_size=config.hidden_size,
-            intermediate_size=config.intermediate_size // 2,  # Qwen1 使用 intermediate_size // 2
+            intermediate_size=config.intermediate_size // 2,  # Qwen 使用 intermediate_size // 2
             hidden_act="silu",
             bias=False,
         )

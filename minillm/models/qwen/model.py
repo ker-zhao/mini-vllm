@@ -7,7 +7,7 @@ from minillm.config.model_config import ModelConfig
 from minillm.layers.attention_utils import make_causal_mask
 from minillm.layers.rms_norm import RMSNorm
 from minillm.models.base_model import BaseModel
-from minillm.models.qwen1.decoder import QwenDecoderLayer
+from minillm.models.qwen.decoder import QwenDecoderLayer
 from minillm.utils.logger import init_logger
 
 logger = init_logger(__name__)
@@ -15,9 +15,9 @@ logger = init_logger(__name__)
 
 class QWenLMHeadModel(BaseModel):
     """
-    Qwen1 模型（模块化版本）
+    Qwen 模型（模块化版本）
 
-    支持 Qwen1 (QWenLMHeadModel) 架构
+    支持 Qwen (QWenLMHeadModel) 架构
     """
 
     def __init__(self, config: ModelConfig):
@@ -102,9 +102,9 @@ class QWenLMHeadModel(BaseModel):
         self, weights_iterator: Generator[tuple[str, torch.Tensor], None, None]
     ) -> set[str]:
         """加载权重（调用 loader.py 中的实现）"""
-        from minillm.models.qwen1.loader import load_qwen1_weights
+        from minillm.models.qwen.loader import load_qwen_weights
 
-        return load_qwen1_weights(self, weights_iterator)
+        return load_qwen_weights(self, weights_iterator)
 
     def _apply_rotary_pos_emb(
         self, q: torch.Tensor, k: torch.Tensor, past_length: int = 0
@@ -130,7 +130,7 @@ class QWenLMHeadModel(BaseModel):
         position_ids = position_ids.unsqueeze(0).expand(batch_size, -1)
 
         # 使用第一层的 rotary_emb
-        from minillm.models.qwen1.attention import QwenAttention
+        from minillm.models.qwen.attention import QwenAttention
 
         first_attn = self.layers[0].self_attn
         assert isinstance(first_attn, QwenAttention)

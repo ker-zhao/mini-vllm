@@ -7,7 +7,7 @@ from minillm.layers.rotary_embedding import RotaryEmbedding, apply_rotary_pos_em
 
 class QwenAttention(nn.Module):
     """
-    Qwen1 的多头注意力机制 (MHA)
+    Qwen 的多头注意力机制 (MHA)
 
     特点：
     1. 使用标准 MHA（不是 GQA）

@@ -54,12 +54,12 @@ def list_supported_architectures() -> list[str]:
 # 导入模型以触发注册（必须在函数定义之后）
 # ruff: noqa: E402
 from . import (
-    qwen1,  # noqa: E402
+    qwen,  # noqa: E402
     qwen3_5,  # noqa: E402
 )
 
-# 保持向后兼容：从 qwen1 导出 QWenLMHeadModel
-from .qwen1 import QWenLMHeadModel  # noqa: E402
+# 保持向后兼容：从 qwen 导出 QWenLMHeadModel
+from .qwen import QWenLMHeadModel  # noqa: E402
 
 __all__ = [
     "register_model",
