@@ -105,8 +105,9 @@ def check_has_meaningful_content(text: str) -> tuple[bool, str]:
         return False, "生成的文本为空"
 
     # 检查是否全是标点或特殊字符
-    text_cleaned = "".join(c for c in text if c.isalnum())
-    if len(text_cleaned) < len(text) * 0.2:  # 至少20%应该是字母数字
+    # 对于中文等非拉丁字符，使用更宽松的阈值
+    text_cleaned = "".join(c for c in text if c.isalnum() or ord(c) > 127)
+    if len(text_cleaned) < len(text) * 0.1:  # 降低到至少10%应该是字母数字或非ASCII字符
         return False, "文本中字母数字字符占比太低，可能是乱码"
 
     return True, ""
@@ -145,6 +146,10 @@ def generate_text(
         (生成的文本, token_ids)
     """
     input_ids = tokenizer(prompt, return_tensors="pt").input_ids
+    # 将 input_ids 移动到模型设备
+    # 使用 next(model.parameters()).device 获取模型设备
+    device = next(model.parameters()).device
+    input_ids = input_ids.to(device)
 
     with torch.no_grad():
         output_ids = model.generate(

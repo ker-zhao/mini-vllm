@@ -82,7 +82,11 @@ def test_logits_match_simple_text(hf_model, mini_model, tokenizer):
         hf_output = hf_model(input_ids)
         hf_logits = hf_output.logits
 
-        mini_logits, _ = mini_model(input_ids)
+        # 将 input_ids 移动到模型设备
+        device = next(mini_model.parameters()).device
+        mini_input_ids = input_ids.to(device)
+        mini_logits, _ = mini_model(mini_input_ids)
+        mini_logits = mini_logits.cpu()
 
     # 比较形状
     assert (
@@ -129,7 +133,11 @@ def test_logits_match_various_prompts(hf_model, mini_model, tokenizer, text):
         hf_output = hf_model(input_ids)
         hf_logits = hf_output.logits
 
-        mini_logits, _ = mini_model(input_ids)
+        # 将 input_ids 移动到模型设备
+        device = next(mini_model.parameters()).device
+        mini_input_ids = input_ids.to(device)
+        mini_logits, _ = mini_model(mini_input_ids)
+        mini_logits = mini_logits.cpu()
 
     # 比较
     assert hf_logits.shape == mini_logits.shape
@@ -160,7 +168,11 @@ def test_predicted_tokens_match(hf_model, mini_model, tokenizer):
             hf_output = hf_model(input_ids)
             hf_logits = hf_output.logits
 
-            mini_logits, _ = mini_model(input_ids)
+            # 将 input_ids 移动到模型设备
+            device = next(mini_model.parameters()).device
+            mini_input_ids = input_ids.to(device)
+            mini_logits, _ = mini_model(mini_input_ids)
+            mini_logits = mini_logits.cpu()
 
         # 获取预测的 token
         hf_next_token = hf_logits[0, -1].argmax().item()
@@ -191,7 +203,11 @@ def test_logits_precision_levels(hf_model, mini_model, tokenizer):
         hf_output = hf_model(input_ids)
         hf_logits = hf_output.logits
 
-        mini_logits, _ = mini_model(input_ids)
+        # 将 input_ids 移动到模型设备
+        device = next(mini_model.parameters()).device
+        mini_input_ids = input_ids.to(device)
+        mini_logits, _ = mini_model(mini_input_ids)
+        mini_logits = mini_logits.cpu()
 
     # 计算差异
     diff = torch.abs(hf_logits - mini_logits)
@@ -239,6 +255,7 @@ def test_batch_consistency(hf_model, mini_model, tokenizer):
         hf_logits = hf_output.logits
 
         # miniLLM（暂时不支持 attention_mask，使用单个处理）
+        device = next(mini_model.parameters()).device
         mini_logits_list = []
         for i in range(len(texts)):
             single_input = input_ids[i : i + 1]
@@ -246,7 +263,10 @@ def test_batch_consistency(hf_model, mini_model, tokenizer):
             seq_len = attention_mask[i].sum().item()
             single_input = single_input[:, :seq_len]
 
-            logits, _ = mini_model(single_input)
+            # 将 input_ids 移动到模型设备
+            mini_input = single_input.to(device)
+            logits, _ = mini_model(mini_input)
+            logits = logits.cpu()
             # Pad 到相同长度
             if logits.shape[1] < input_ids.shape[1]:
                 pad_len = input_ids.shape[1] - logits.shape[1]
@@ -287,7 +307,11 @@ def test_long_sequence(hf_model, mini_model, tokenizer):
         hf_output = hf_model(input_ids)
         hf_logits = hf_output.logits
 
-        mini_logits, _ = mini_model(input_ids)
+        # 将 input_ids 移动到模型设备
+        device = next(mini_model.parameters()).device
+        mini_input_ids = input_ids.to(device)
+        mini_logits, _ = mini_model(mini_input_ids)
+        mini_logits = mini_logits.cpu()
 
     diff = torch.abs(hf_logits - mini_logits)
     max_diff = diff.max().item()
