@@ -65,7 +65,10 @@ def test_end_to_end_model_loading():
 
     if first_layer:
         # 尝试不同的权重名称
-        if hasattr(first_layer, "self_attn_q_proj"):
+        if hasattr(first_layer, "self_attn") and hasattr(first_layer.self_attn, "c_attn"):
+            first_layer_weight = first_layer.self_attn.c_attn.weight.sum().item()
+            layer_name = "self_attn.c_attn"
+        elif hasattr(first_layer, "self_attn_q_proj"):
             first_layer_weight = first_layer.self_attn_q_proj.weight.sum().item()
             layer_name = "self_attn_q_proj"
         elif hasattr(first_layer, "attn_c_attn"):

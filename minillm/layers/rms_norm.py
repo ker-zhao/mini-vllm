@@ -2,6 +2,38 @@ import torch
 import torch.nn as nn
 
 
+class RMSNorm(nn.Module):
+    """
+    标准 RMSNorm (Root Mean Square Layer Normalization)
+
+    适用于 Qwen1, Llama 等模型
+    weight 初始化为 1
+    """
+
+    def __init__(self, dim: int, eps: float = 1e-6):
+        super().__init__()
+        self.eps = eps
+        self.weight = nn.Parameter(torch.ones(dim))
+
+    def _norm(self, x):
+        """计算 RMS 归一化"""
+        return x * torch.rsqrt(x.pow(2).mean(-1, keepdim=True) + self.eps)
+
+    def forward(self, x):
+        """
+        Args:
+            x: [..., dim] 任意形状的输入
+
+        Returns:
+            output: 与输入相同形状的归一化结果
+        """
+        output = self._norm(x.float())
+        return output.type_as(x) * self.weight
+
+    def extra_repr(self):
+        return f"{tuple(self.weight.shape)}, eps={self.eps}"
+
+
 class Qwen3_5RMSNorm(nn.Module):
     """
     Qwen3.5 RMSNorm 实现

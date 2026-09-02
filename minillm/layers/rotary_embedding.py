@@ -2,6 +2,73 @@ import torch
 import torch.nn as nn
 
 
+class RotaryEmbedding(nn.Module):
+    """
+    标准 RoPE (Rotary Position Embedding)，适用于 Qwen1, Llama 等
+
+    实现基础的旋转位置编码，不包含 partial rotary 和 MRoPE
+    """
+
+    def __init__(
+        self,
+        dim: int,
+        max_position_embeddings: int = 2048,
+        base: float = 10000.0,
+        device=None,
+    ):
+        """
+        Args:
+            dim: 注意力头的维度（head_dim）
+            max_position_embeddings: 最大序列长度
+            base: RoPE 的基础频率 theta
+            device: 设备
+        """
+        super().__init__()
+        self.dim = dim
+        self.max_position_embeddings = max_position_embeddings
+        self.base = base
+
+        # 计算逆频率 inv_freq
+        # inv_freq = 1 / (base^(2i/dim)) for i in [0, 2, 4, ..., dim-2]
+        inv_freq = 1.0 / (
+            self.base ** (torch.arange(0, self.dim, 2, dtype=torch.float32) / self.dim)
+        )
+        self.register_buffer("inv_freq", inv_freq, persistent=False)
+
+    @torch.no_grad()
+    def forward(
+        self, x: torch.Tensor, position_ids: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """
+        生成旋转位置编码的 cos 和 sin
+
+        Args:
+            x: 输入张量，用于确定 dtype 和 device
+            position_ids: 位置 ID [batch, seq_len]
+
+        Returns:
+            (cos, sin): 余弦和正弦编码 [batch, seq_len, dim]
+        """
+        # inv_freq: [dim // 2]
+        inv_freq_expanded = (
+            self.inv_freq[None, :, None].float().expand(position_ids.shape[0], -1, 1)
+        )
+        position_ids_expanded = position_ids[:, None, :].float()
+
+        # 计算频率：[batch, dim // 2, seq_len]
+        device_type = x.device.type
+        device_type = (
+            device_type if isinstance(device_type, str) and device_type != "mps" else "cpu"
+        )
+        with torch.autocast(device_type=device_type, enabled=False):
+            freqs = (inv_freq_expanded.float() @ position_ids_expanded.float()).transpose(1, 2)
+            emb = torch.cat((freqs, freqs), dim=-1)
+            cos = emb.cos()
+            sin = emb.sin()
+
+        return cos.to(dtype=x.dtype), sin.to(dtype=x.dtype)
+
+
 def rotate_half(x: torch.Tensor) -> torch.Tensor:
     """
     将输入张量的后半部分旋转到前面并取反

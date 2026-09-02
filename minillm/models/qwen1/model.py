@@ -1,0 +1,160 @@
+from collections.abc import Generator
+
+import torch
+import torch.nn as nn
+
+from minillm.config.model_config import ModelConfig
+from minillm.layers.attention_utils import make_causal_mask
+from minillm.layers.rms_norm import RMSNorm
+from minillm.models.base_model import BaseModel
+from minillm.models.qwen1.decoder import QwenDecoderLayer
+from minillm.utils.logger import init_logger
+
+logger = init_logger(__name__)
+
+
+class QWenLMHeadModel(BaseModel):
+    """
+    Qwen1 模型（模块化版本）
+
+    支持 Qwen1 (QWenLMHeadModel) 架构
+    """
+
+    def __init__(self, config: ModelConfig):
+        super().__init__()
+        self.config = config
+
+        # Qwen 使用 wte 作为 embedding 的名字
+        self.wte = nn.Embedding(config.vocab_size, config.hidden_size)
+
+        # Transformer 层
+        self.layers = nn.ModuleList(
+            [QwenDecoderLayer(config, idx) for idx in range(config.num_hidden_layers)]
+        )
+
+        # Final norm
+        self.ln_f = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
+
+        # Qwen 的 lm_head
+        self.lm_head = nn.Linear(config.hidden_size, config.vocab_size, bias=False)
+
+    def forward(
+        self,
+        input_ids: torch.Tensor,
+        attention_mask: torch.Tensor | None = None,
+        past_key_values: list[tuple[torch.Tensor, torch.Tensor]] | None = None,
+        use_cache: bool = False,
+    ) -> tuple[torch.Tensor, list[tuple[torch.Tensor, torch.Tensor]] | None]:
+        """
+        完整的前向传播
+
+        Args:
+            input_ids: [batch_size, seq_length]
+            attention_mask: [batch_size, seq_length] 可选
+            past_key_values: KV Cache，每层的 (key, value) tuple
+            use_cache: 是否返回 KV Cache
+
+        Returns:
+            logits: [batch_size, seq_length, vocab_size]
+            new_past_key_values: 更新后的 KV Cache (如果 use_cache=True)
+        """
+        batch_size, seq_length = input_ids.shape
+        device = input_ids.device
+
+        # 1. Embedding
+        hidden_states = self.wte(input_ids)
+
+        # 2. 计算实际的序列长度（包括 past）
+        past_length = 0
+        if past_key_values is not None and len(past_key_values) > 0:
+            past_length = past_key_values[0][0].shape[2]  # key shape: [batch, heads, seq, dim]
+
+        total_length = past_length + seq_length
+
+        # 3. 生成 causal mask
+        causal_mask = make_causal_mask(seq_length, total_length, device)
+
+        # 4. 处理 attention_mask (如果提供)
+        if attention_mask is not None:
+            # 转换为 4D: [batch, 1, 1, seq]
+            attention_mask = attention_mask[:, None, None, :]
+            attention_mask = (1.0 - attention_mask) * torch.finfo(hidden_states.dtype).min
+            # 合并到 causal_mask
+            causal_mask = causal_mask + attention_mask
+
+        # 5. 通过所有层
+        new_past_key_values = [] if use_cache else None
+        for layer_idx, layer in enumerate(self.layers):
+            layer_past = past_key_values[layer_idx] if past_key_values is not None else None
+            hidden_states, new_layer_past = layer(hidden_states, causal_mask, layer_past, use_cache)
+            if use_cache:
+                new_past_key_values.append(new_layer_past)
+
+        # 6. 最后的 LayerNorm
+        hidden_states = self.ln_f(hidden_states)
+
+        # 7. LM head
+        logits = self.lm_head(hidden_states)
+
+        return logits, new_past_key_values
+
+    def load_weights(
+        self, weights_iterator: Generator[tuple[str, torch.Tensor], None, None]
+    ) -> set[str]:
+        """加载权重（调用 loader.py 中的实现）"""
+        from minillm.models.qwen1.loader import load_qwen1_weights
+
+        return load_qwen1_weights(self, weights_iterator)
+
+    def _apply_rotary_pos_emb(
+        self, q: torch.Tensor, k: torch.Tensor, past_length: int = 0
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """
+        应用 RoPE 位置编码（测试辅助方法）
+
+        Args:
+            q: [batch, num_heads, seq_len, head_dim]
+            k: [batch, num_heads, seq_len, head_dim]
+            past_length: 之前已处理的序列长度
+
+        Returns:
+            q, k with RoPE applied
+        """
+        batch_size, num_heads, seq_length, head_dim = q.shape
+        device = q.device
+
+        # 生成 position_ids
+        position_ids = torch.arange(
+            past_length, past_length + seq_length, dtype=torch.long, device=device
+        )
+        position_ids = position_ids.unsqueeze(0).expand(batch_size, -1)
+
+        # 使用第一层的 rotary_emb
+        from minillm.models.qwen1.attention import QwenAttention
+
+        first_attn = self.layers[0].self_attn
+        assert isinstance(first_attn, QwenAttention)
+        cos, sin = first_attn.rotary_emb(k, position_ids)
+
+        # 应用 RoPE
+        from minillm.layers.rotary_embedding import apply_rotary_pos_emb
+
+        q_embed, k_embed = apply_rotary_pos_emb(q, k, cos, sin, unsqueeze_dim=1)
+
+        return q_embed, k_embed
+
+    def _make_causal_mask(
+        self, query_length: int, key_length: int, device: torch.device
+    ) -> torch.Tensor:
+        """
+        生成因果注意力mask（测试辅助方法）
+
+        Args:
+            query_length: 当前查询的长度（新 token 数量）
+            key_length: key 的总长度（包括 past）
+            device: 设备
+
+        Returns:
+            mask: [1, 1, query_length, key_length]
+        """
+        return make_causal_mask(query_length, key_length, device)
