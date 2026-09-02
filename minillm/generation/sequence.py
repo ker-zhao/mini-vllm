@@ -18,6 +18,7 @@ class Sequence:
         finished: 是否完成生成
         finish_reason: 完成原因 (max_tokens/stop_token/eos)
         past_key_values: KV Cache，每层的 (key, value) tuple
+        num_computed_tokens: 已计算的 token 数（包括 prompt）
     """
 
     request_id: str
@@ -27,6 +28,7 @@ class Sequence:
     finished: bool = False
     finish_reason: str | None = None
     past_key_values: list[tuple[torch.Tensor, torch.Tensor]] | None = None
+    num_computed_tokens: int = 0
 
     @property
     def all_token_ids(self) -> torch.Tensor:
@@ -43,9 +45,24 @@ class Sequence:
         return torch.cat([self.prompt_token_ids, generated])
 
     @property
+    def num_prompt_tokens(self) -> int:
+        """Prompt token 数量"""
+        return len(self.prompt_token_ids)
+
+    @property
     def num_generated_tokens(self) -> int:
         """已生成的 token 数量"""
         return len(self.generated_token_ids)
+
+    @property
+    def num_total_tokens(self) -> int:
+        """总 token 数（prompt + generated）"""
+        return self.num_prompt_tokens + self.num_generated_tokens
+
+    @property
+    def is_prefill(self) -> bool:
+        """是否处于 prefill 阶段"""
+        return self.num_computed_tokens < self.num_prompt_tokens
 
     def add_token(self, token_id: int, logprob: float) -> None:
         """添加新生成的 token"""
