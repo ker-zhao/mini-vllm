@@ -207,17 +207,22 @@ class Scheduler:
         Returns:
             是否应该停止
         """
-        # 1. 检查是否达到最大生成长度
-        if sequence.num_generated_tokens >= request.max_tokens:
-            sequence.finish_reason = "max_tokens"
+        # 1. 检查是否遇到模型的 EOS token（最优先，这是模型自然结束的标志）
+        if self.config.eos_token_id is not None and token_id == self.config.eos_token_id:
+            sequence.finish_reason = "eos"
             return True
 
-        # 2. 检查是否遇到停止 token
+        # 2. 检查是否遇到用户自定义的停止 token
         if request.stop_tokens and token_id in request.stop_tokens:
             sequence.finish_reason = "stop_token"
             return True
 
-        # 3. 检查是否超过模型最大长度
+        # 3. 检查是否达到最大生成长度
+        if sequence.num_generated_tokens >= request.max_tokens:
+            sequence.finish_reason = "max_tokens"
+            return True
+
+        # 4. 检查是否超过模型最大长度
         if sequence.num_total_tokens >= self.config.max_model_len:
             sequence.finish_reason = "length"
             return True

@@ -15,12 +15,14 @@ class SchedulerConfig:
         max_num_batched_tokens: 单批次最大 token 数（prefill + decode）
         max_model_len: 模型支持的最大序列长度
         policy: 调度策略（fcfs 或 priority）
+        eos_token_id: 模型的 EOS token ID（用于判断生成结束）
     """
 
     max_num_seqs: int = 256
     max_num_batched_tokens: int = 2048
     max_model_len: int = 2048
     policy: SchedulingPolicy = SchedulingPolicy.FCFS
+    eos_token_id: int | None = None
 
     def __post_init__(self):
         """验证配置参数"""

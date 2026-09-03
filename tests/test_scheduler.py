@@ -317,6 +317,74 @@ def test_finish_by_stop_token(scheduler):
     assert sequence.generated_token_ids[-1] == 102
 
 
+def test_finish_by_eos_token():
+    """测试遇到 EOS token 完成"""
+    # 创建带有 eos_token_id 的配置
+    config = SchedulerConfig(
+        max_num_seqs=4,
+        max_num_batched_tokens=128,
+        max_model_len=2048,
+        eos_token_id=2,  # 设置 EOS token ID
+    )
+    scheduler = Scheduler(config)
+
+    request = create_request(prompt_len=5, max_tokens=10)
+    scheduler.add_request(request)
+
+    # Prefill
+    output1 = scheduler.schedule()
+    model_output1 = ModelRunnerOutput(
+        sampled_token_ids={request.request_id: 100},
+        logprobs={request.request_id: -0.5},
+    )
+    scheduler.update_from_output(output1, model_output1)
+
+    # Decode：生成 EOS token
+    output2 = scheduler.schedule()
+    model_output2 = ModelRunnerOutput(
+        sampled_token_ids={request.request_id: 2},  # EOS token
+        logprobs={request.request_id: -0.3},
+    )
+    finished = scheduler.update_from_output(output2, model_output2)
+
+    assert len(finished) == 1
+    sequence = finished[0]
+    assert sequence.finished
+    assert sequence.finish_reason == "eos"
+    assert sequence.generated_token_ids[-1] == 2
+
+
+def test_eos_token_priority_over_max_tokens():
+    """测试 EOS token 优先于 max_tokens"""
+    # 创建带有 eos_token_id 的配置
+    config = SchedulerConfig(
+        max_num_seqs=4,
+        max_num_batched_tokens=128,
+        max_model_len=2048,
+        eos_token_id=2,
+    )
+    scheduler = Scheduler(config)
+
+    # 设置 max_tokens=2，但第一个 token 就是 EOS
+    request = create_request(prompt_len=5, max_tokens=2)
+    scheduler.add_request(request)
+
+    # Prefill 阶段就生成 EOS token
+    output1 = scheduler.schedule()
+    model_output1 = ModelRunnerOutput(
+        sampled_token_ids={request.request_id: 2},  # 第一个 token 就是 EOS
+        logprobs={request.request_id: -0.5},
+    )
+    finished = scheduler.update_from_output(output1, model_output1)
+
+    # 应该因为 EOS 而结束，而不是 max_tokens
+    assert len(finished) == 1
+    sequence = finished[0]
+    assert sequence.finished
+    assert sequence.finish_reason == "eos"  # 不是 "max_tokens"
+    assert sequence.num_generated_tokens == 1
+
+
 # ============================================================================
 # FCFS vs Priority 调度测试
 # ============================================================================

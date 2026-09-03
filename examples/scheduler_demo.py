@@ -237,6 +237,7 @@ def main():
         max_num_batched_tokens=2048,
         max_model_len=2048,
         policy=SchedulingPolicy.FCFS,
+        eos_token_id=tokenizer.eos_token_id,  # 传入模型的 EOS token ID
     )
 
     # 创建 Engine
