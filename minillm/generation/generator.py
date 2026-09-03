@@ -15,10 +15,11 @@ class Generator:
     负责自回归生成的主循环
     """
 
-    def __init__(self, model: BaseModel, device: str = "cpu"):
+    def __init__(self, model: BaseModel, device: str = "cpu", eos_token_id: int = 0):
         self.model = model
         self.device = device
         self.sampler = Sampler()
+        self.eos_token_id = eos_token_id
 
     def generate(
         self, request: GenerationRequest, use_cache: bool = True, verbose: bool = False
@@ -74,7 +75,9 @@ class Generator:
             print(f"Generated token {sequence.num_generated_tokens}: {next_token_id}")
 
         # 7. 检查停止条件
-        if request.stop_tokens and next_token_id in request.stop_tokens:
+        if next_token_id == self.eos_token_id or (
+            request.stop_tokens and next_token_id in request.stop_tokens
+        ):
             sequence.mark_finished("stop_token")
             return sequence
 

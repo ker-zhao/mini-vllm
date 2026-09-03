@@ -58,9 +58,9 @@ def tokenizer():
 
 
 @pytest.fixture(scope="module")
-def generator(qwen_model):
+def generator(qwen_model, tokenizer):
     """创建 Generator"""
-    return Generator(qwen_model, device="cuda")
+    return Generator(qwen_model, device="cuda", eos_token_id=tokenizer.eos_token_id)
 
 
 @pytest.fixture(scope="module")
