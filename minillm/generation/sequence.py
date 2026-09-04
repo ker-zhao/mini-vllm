@@ -4,6 +4,8 @@ from dataclasses import dataclass, field
 
 import torch
 
+from minillm.attention.block_table import BlockTable
+
 
 @dataclass
 class Sequence:
@@ -17,8 +19,9 @@ class Sequence:
         logprobs: 每个 token 的 log 概率
         finished: 是否完成生成
         finish_reason: 完成原因 (max_tokens/stop_token/eos)
-        past_key_values: KV Cache，每层的 (key, value) tuple
+        past_key_values: KV Cache，每层的 (key, value) tuple（传统方式）
         num_computed_tokens: 已计算的 token 数（包括 prompt）
+        block_table: Paged Attention 的 block table（新方式）
     """
 
     request_id: str
@@ -29,6 +32,7 @@ class Sequence:
     finish_reason: str | None = None
     past_key_values: list[tuple[torch.Tensor, torch.Tensor]] | None = None
     num_computed_tokens: int = 0
+    block_table: BlockTable | None = None
 
     @property
     def all_token_ids(self) -> torch.Tensor:
@@ -73,3 +77,32 @@ class Sequence:
         """标记序列完成"""
         self.finished = True
         self.finish_reason = reason
+
+    def get_len(self) -> int:
+        """
+        获取序列总长度（prompt + generated）
+
+        这个方法用于 paged attention 计算需要的 block 数量。
+        等价于 num_total_tokens，但更明确地表达用途。
+
+        Returns:
+            序列的总 token 数
+        """
+        return self.num_total_tokens
+
+    def get_num_blocks(self, block_size: int) -> int:
+        """
+        计算序列需要的 block 数量
+
+        Args:
+            block_size: 每个 block 的 token 数
+
+        Returns:
+            需要的 block 数量（向上取整）
+
+        Example:
+            >>> seq.get_len() = 35, block_size = 16
+            >>> seq.get_num_blocks(16) = 3  # 需要 3 个 blocks
+        """
+        total_len = self.get_len()
+        return (total_len + block_size - 1) // block_size

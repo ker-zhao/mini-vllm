@@ -21,18 +21,20 @@ class ModelRunner:
 
     设计考虑：
     - 支持 Prefill + Decode 混合批次
-    - 为未来的 PagedAttention 和 BlockManager 预留接口
+    - 支持 Paged Attention 和传统 KV cache 两种模式
     """
 
-    def __init__(self, model: BaseModel, device: str = "cuda"):
+    def __init__(self, model: BaseModel, device: str = "cuda", block_manager=None):
         """
         Args:
             model: 语言模型
             device: 设备（cuda/cpu）
+            block_manager: BlockManager 实例（用于 Paged Attention）
         """
         self.model = model
         self.device = device
         self.sampler = Sampler()
+        self.block_manager = block_manager
 
         # 缓存运行中的序列信息
         # 格式: {request_id: Sequence}
@@ -63,6 +65,21 @@ class ModelRunner:
         # 更新缓存的序列信息
         self.running_sequences = running_sequences
 
+        # 检查是否使用 Paged Attention
+        use_paged_attention = self.block_manager is not None and all(
+            seq.block_table is not None for seq in running_sequences.values()
+        )
+
+        if use_paged_attention:
+            # 使用 Paged Attention 路径
+            return self._execute_with_paged_attention(scheduler_output)
+        # 使用传统 KV cache 路径
+        return self._execute_with_traditional_cache(scheduler_output)
+
+    def _execute_with_traditional_cache(
+        self, scheduler_output: SchedulerOutput
+    ) -> ModelRunnerOutput:
+        """传统 KV cache 执行路径"""
         # 1. 准备批量输入
         batch_input_ids, batch_past_key_values, request_ids = self._prepare_batch_inputs(
             scheduler_output
@@ -85,6 +102,123 @@ class ModelRunner:
             logprobs=logprobs,
             kv_caches=kv_caches,
         )
+
+    def _execute_with_paged_attention(self, scheduler_output: SchedulerOutput) -> ModelRunnerOutput:
+        """Paged Attention 执行路径"""
+        request_ids = [req.request_id for req in scheduler_output.scheduled_requests]
+
+        # 1. 准备 Paged Attention 输入
+        (
+            batch_input_ids,
+            block_tables,
+            context_lens,
+            slot_mapping,
+        ) = self._prepare_paged_attention_inputs(scheduler_output, request_ids)
+
+        # 2. 模型前向传播（使用 Paged Attention）
+        with torch.no_grad():
+            logits = self.model(
+                batch_input_ids,
+                block_tables=block_tables,
+                context_lens=context_lens,
+                slot_mapping=slot_mapping,
+                kv_caches=self.block_manager.get_all_kv_cache(),
+                use_cache=False,  # Paged Attention 不需要返回 KV cache
+            )
+
+        # 3. 批量采样
+        if isinstance(logits, tuple):
+            logits = logits[0]  # 如果返回 (logits, None)
+
+        # 将 logits 转换为列表格式
+        logits_list = []
+        token_idx = 0
+        for scheduled_req in scheduler_output.scheduled_requests:
+            num_tokens = scheduled_req.num_tokens
+
+            # 获取该序列的 logits
+            seq_logits = logits[token_idx : token_idx + num_tokens]
+            logits_list.append(seq_logits.unsqueeze(0))  # [1, num_tokens, vocab_size]
+            token_idx += num_tokens
+
+        sampled_token_ids, logprobs = self._sample_batch(logits_list, request_ids)
+
+        return ModelRunnerOutput(
+            sampled_token_ids=sampled_token_ids,
+            logprobs=logprobs,
+            kv_caches={},  # Paged Attention 不返回传统 KV cache
+        )
+
+    def _prepare_paged_attention_inputs(
+        self, scheduler_output: SchedulerOutput, request_ids: list[str]
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        """
+        准备 Paged Attention 的输入
+
+        Returns:
+            (input_ids, block_tables, context_lens, slot_mapping)
+        """
+        batch_input_ids_list = []
+        block_tables_list = []
+        context_lens_list = []
+        slot_mapping_list = []
+
+        for scheduled_req in scheduler_output.scheduled_requests:
+            request_id = scheduled_req.request_id
+            sequence = self.running_sequences[request_id]
+
+            # 准备 input_ids
+            if sequence.is_prefill:
+                # Prefill: 使用完整 prompt
+                input_ids = sequence.prompt_token_ids
+            else:
+                # Decode: 使用最后生成的 token
+                last_token_id = sequence.generated_token_ids[-1]
+                input_ids = torch.tensor([last_token_id], dtype=torch.long, device=self.device)
+
+            batch_input_ids_list.append(input_ids)
+
+            # 准备 block_table
+            block_table = sequence.block_table
+            block_tables_list.append(block_table.block_ids)
+
+            # 准备 context_len（已填充的 token 数）
+            context_lens_list.append(block_table.num_filled_tokens)
+
+            # 准备 slot_mapping（新 token 的写入位置）
+            num_new_tokens = len(input_ids)
+            for i in range(num_new_tokens):
+                # 计算写入位置
+                token_position = block_table.num_filled_tokens + i
+                block_idx = token_position // self.block_manager.block_size
+                offset_in_block = token_position % self.block_manager.block_size
+                physical_block_id = block_table.block_ids[block_idx]
+                slot_id = physical_block_id * self.block_manager.block_size + offset_in_block
+                slot_mapping_list.append(slot_id)
+
+        # 拼接所有序列的 input_ids
+        batch_input_ids = torch.cat(batch_input_ids_list, dim=0).to(self.device)
+
+        # 构建 block_tables tensor
+        max_num_blocks = max(len(bt) for bt in block_tables_list)
+        block_tables = torch.full(
+            (len(request_ids), max_num_blocks),
+            fill_value=-1,
+            dtype=torch.long,
+            device=self.device,
+        )
+        for i, block_ids in enumerate(block_tables_list):
+            block_tables[i, : len(block_ids)] = torch.tensor(
+                block_ids, dtype=torch.long, device=self.device
+            )
+
+        # 构建 context_lens tensor
+        context_lens = torch.tensor(context_lens_list, dtype=torch.long, device=self.device)
+
+        # 构建 slot_mapping tensor
+        slot_mapping = torch.tensor(slot_mapping_list, dtype=torch.long, device=self.device)
+
+        return batch_input_ids, block_tables, context_lens, slot_mapping
 
     def _prepare_batch_inputs(
         self, scheduler_output: SchedulerOutput

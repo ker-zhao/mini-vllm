@@ -2,6 +2,10 @@
 
 from collections import deque
 
+import torch
+
+from minillm.attention.block_manager import BlockManager
+from minillm.attention.block_table import BlockTable
 from minillm.core.model_runner_output import ModelRunnerOutput
 from minillm.generation.request import GenerationRequest, RequestStatus
 from minillm.generation.sequence import Sequence
@@ -19,10 +23,10 @@ class Scheduler:
     设计考虑：
     - 支持 FCFS 和 Priority 调度策略
     - Continuous batching: 动态添加/移除序列
-    - 为未来的 BlockManager 和 PagedAttention 预留接口
+    - 支持 Paged Attention 的 BlockManager 集成
     """
 
-    def __init__(self, config: SchedulerConfig):
+    def __init__(self, config: SchedulerConfig, model_config=None):
         self.config = config
 
         # 请求队列：waiting -> running -> finished
@@ -32,6 +36,25 @@ class Scheduler:
 
         # 调度策略
         self.policy = config.policy
+
+        # BlockManager（用于 Paged Attention）
+        self.block_manager: BlockManager | None = None
+        if config.enable_paged_attention:
+            if model_config is None:
+                raise ValueError("model_config is required when enable_paged_attention=True")
+
+            # 计算 head_dim
+            head_dim = model_config.hidden_size // model_config.num_attention_heads
+
+            self.block_manager = BlockManager(
+                block_size=config.block_size,
+                num_blocks=config.num_gpu_blocks,
+                num_layers=model_config.num_hidden_layers,
+                num_kv_heads=model_config.num_key_value_heads,
+                head_dim=head_dim,
+                dtype=torch.float16,  # TODO: 从 model_config 获取
+                device="cuda" if torch.cuda.is_available() else "cpu",
+            )
 
     def add_request(self, request: GenerationRequest) -> None:
         """
@@ -60,6 +83,7 @@ class Scheduler:
         决定本轮调度哪些请求，考虑资源约束：
         - max_num_seqs: 最大并发序列数
         - max_num_batched_tokens: 单批次最大 token 数
+        - block_manager: KV cache blocks 可用性（如果启用 Paged Attention）
 
         Returns:
             SchedulerOutput: 调度结果
@@ -70,9 +94,25 @@ class Scheduler:
         ignored_requests = []
 
         # 1. 首先调度所有 running 请求（decode 阶段）
-        for request_id, (_request, sequence) in self.running.items():
+        for request_id, (_request, sequence) in list(self.running.items()):
             if sequence.finished:
                 continue
+
+            # 如果启用 Paged Attention，检查是否需要新的 block
+            if (
+                self.config.enable_paged_attention
+                and sequence.block_table is not None
+                and sequence.block_table.is_last_block_full()
+            ):
+                # 需要分配新 block
+                if not self.block_manager.can_allocate(1):
+                    # 内存不足，跳过此序列（等待下一轮）
+                    ignored_requests.append(request_id)
+                    continue
+
+                # 分配新 block
+                new_block_id = self.block_manager.allocate(1)[0]
+                sequence.block_table.append_block(new_block_id)
 
             # Decode 阶段每个请求处理 1 个 token
             scheduled_requests.append(ScheduledRequest(request_id=request_id, num_tokens=1))
@@ -98,6 +138,18 @@ class Scheduler:
                 ignored_requests.append(request.request_id)
                 break
 
+            # 如果启用 Paged Attention，检查 block 可用性
+            if self.config.enable_paged_attention:
+                # 计算需要的 block 数量
+                num_blocks_needed = (
+                    num_prompt_tokens + self.config.block_size - 1
+                ) // self.config.block_size
+
+                if not self.block_manager.can_allocate(num_blocks_needed):
+                    # 内存不足，停止调度
+                    ignored_requests.append(request.request_id)
+                    break
+
             # 调度此请求
             request = self.waiting.popleft()
             request.status = RequestStatus.RUNNING
@@ -108,6 +160,16 @@ class Scheduler:
                 prompt_token_ids=request.prompt_token_ids,
                 num_computed_tokens=0,
             )
+
+            # 如果启用 Paged Attention，分配 blocks
+            if self.config.enable_paged_attention:
+                num_blocks_needed = (
+                    num_prompt_tokens + self.config.block_size - 1
+                ) // self.config.block_size
+                block_ids = self.block_manager.allocate(num_blocks_needed)
+
+                sequence.block_table = BlockTable(block_size=self.config.block_size)
+                sequence.block_table.append_blocks(block_ids)
 
             # 加入 running 队列
             self.running[request.request_id] = (request, sequence)
@@ -168,16 +230,27 @@ class Scheduler:
                 sequence.num_computed_tokens += scheduled_req.num_tokens
                 request.num_computed_tokens = sequence.num_computed_tokens
 
+                # 如果启用 Paged Attention，更新 block table 的填充计数
+                if self.config.enable_paged_attention and sequence.block_table is not None:
+                    sequence.block_table.num_filled_tokens = sequence.num_computed_tokens
+
                 # 如果 prefill 完成，第一个生成的 token 就是采样的结果
                 if not sequence.is_prefill:
                     sequence.add_token(token_id, logprob)
+                    # 更新 block table 填充计数（加上生成的 token）
+                    if self.config.enable_paged_attention and sequence.block_table is not None:
+                        sequence.block_table.num_filled_tokens += 1
             else:
                 # Decode 阶段：添加生成的 token
                 sequence.add_token(token_id, logprob)
                 sequence.num_computed_tokens += 1
                 request.num_computed_tokens = sequence.num_computed_tokens
 
-            # 更新 KV Cache
+                # 更新 block table 填充计数
+                if self.config.enable_paged_attention and sequence.block_table is not None:
+                    sequence.block_table.num_filled_tokens += 1
+
+            # 更新 KV Cache（传统方式）
             if request_id in model_runner_output.kv_caches:
                 sequence.past_key_values = model_runner_output.kv_caches[request_id]
 
@@ -186,6 +259,10 @@ class Scheduler:
                 sequence.mark_finished(sequence.finish_reason)
                 request.status = RequestStatus.FINISHED
                 finished_sequences.append(sequence)
+
+                # 释放 blocks（如果启用 Paged Attention）
+                if self.config.enable_paged_attention and sequence.block_table is not None:
+                    self.block_manager.free(sequence.block_table.block_ids)
 
                 # 从 running 移到 finished
                 del self.running[request_id]
@@ -261,5 +338,20 @@ class Scheduler:
             request, sequence = self.running[request_id]
             request.status = RequestStatus.ABORTED
             sequence.mark_finished("aborted")
+
+            # 释放 blocks（如果启用 Paged Attention）
+            if self.config.enable_paged_attention and sequence.block_table is not None:
+                self.block_manager.free(sequence.block_table.block_ids)
+
             del self.running[request_id]
             self.finished[request_id] = sequence
+
+    def get_block_manager(self) -> BlockManager | None:
+        """获取 BlockManager 实例"""
+        return self.block_manager
+
+    def get_num_free_blocks(self) -> int:
+        """获取空闲 block 数量"""
+        if self.block_manager is None:
+            return 0
+        return len(self.block_manager.free_blocks)
