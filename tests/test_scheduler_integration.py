@@ -23,6 +23,7 @@ def scheduler():
         max_num_batched_tokens=128,
         max_model_len=2048,
         policy=SchedulingPolicy.FCFS,
+        enable_paged_attention=False,  # 这些测试不需要 Paged Attention
     )
     return Scheduler(config)
 
@@ -348,6 +349,7 @@ def test_priority_scheduling_integration():
         max_num_seqs=2,
         max_num_batched_tokens=128,
         policy=SchedulingPolicy.PRIORITY,
+        enable_paged_attention=False,
     )
     scheduler = Scheduler(config)
     ModelRunner(MockModel(), device="cpu")

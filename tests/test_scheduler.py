@@ -16,6 +16,7 @@ def scheduler_config():
         max_num_batched_tokens=128,
         max_model_len=2048,
         policy=SchedulingPolicy.FCFS,
+        enable_paged_attention=False,  # 这些测试不需要 Paged Attention
     )
 
 
@@ -325,6 +326,7 @@ def test_finish_by_eos_token():
         max_num_batched_tokens=128,
         max_model_len=2048,
         eos_token_id=2,  # 设置 EOS token ID
+        enable_paged_attention=False,
     )
     scheduler = Scheduler(config)
 
@@ -362,6 +364,7 @@ def test_eos_token_priority_over_max_tokens():
         max_num_batched_tokens=128,
         max_model_len=2048,
         eos_token_id=2,
+        enable_paged_attention=False,
     )
     scheduler = Scheduler(config)
 
@@ -396,6 +399,7 @@ def test_fcfs_scheduling():
         max_num_seqs=2,
         max_num_batched_tokens=128,
         policy=SchedulingPolicy.FCFS,
+        enable_paged_attention=False,
     )
     scheduler = Scheduler(config)
 
@@ -418,6 +422,7 @@ def test_priority_scheduling():
         max_num_seqs=2,
         max_num_batched_tokens=128,
         policy=SchedulingPolicy.PRIORITY,
+        enable_paged_attention=False,
     )
     scheduler = Scheduler(config)
 

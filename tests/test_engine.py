@@ -17,6 +17,7 @@ def engine():
         max_num_seqs=4,
         max_num_batched_tokens=128,
         max_model_len=2048,
+        enable_paged_attention=False,  # 这些测试不需要 Paged Attention
     )
     return Engine(model, config, device="cpu")
 
@@ -211,6 +212,7 @@ def test_engine_with_custom_config():
         max_num_seqs=2,
         max_num_batched_tokens=64,
         max_model_len=1024,
+        enable_paged_attention=False,
     )
 
     engine = Engine(model, config, device="cpu")
@@ -222,7 +224,8 @@ def test_engine_with_custom_config():
 def test_engine_with_default_config():
     """测试默认配置"""
     model = MockModel()
-    engine = Engine(model, device="cpu")
+    config = SchedulerConfig(enable_paged_attention=False)
+    engine = Engine(model, config, device="cpu")
 
     # 应该使用默认配置
     assert engine.scheduler.config is not None

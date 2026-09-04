@@ -26,7 +26,7 @@ class SchedulerConfig:
     max_model_len: int = 2048
     policy: SchedulingPolicy = SchedulingPolicy.FCFS
     eos_token_id: int | None = None
-    enable_paged_attention: bool = False
+    enable_paged_attention: bool = True
     block_size: int = 16
     num_gpu_blocks: int = 1024
 

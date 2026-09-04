@@ -44,49 +44,81 @@ class QWenLMHeadModel(BaseModel):
         attention_mask: torch.Tensor | None = None,
         past_key_values: list[tuple[torch.Tensor, torch.Tensor]] | None = None,
         use_cache: bool = False,
+        block_tables: torch.Tensor | None = None,
+        context_lens: torch.Tensor | None = None,
+        slot_mapping: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, list[tuple[torch.Tensor, torch.Tensor]] | None]:
         """
         完整的前向传播
 
         Args:
-            input_ids: [batch_size, seq_length]
+            input_ids: [batch_size, seq_length] 或 [num_tokens] (paged attention)
             attention_mask: [batch_size, seq_length] 可选
-            past_key_values: KV Cache，每层的 (key, value) tuple
+            past_key_values: KV Cache，每层的 (key, value) tuple (传统方式或 paged attention)
             use_cache: 是否返回 KV Cache
+            block_tables: [batch_size, max_num_blocks] (paged attention)
+            context_lens: [batch_size] (paged attention)
+            slot_mapping: [num_tokens] (paged attention)
 
         Returns:
-            logits: [batch_size, seq_length, vocab_size]
+            logits: [batch_size, seq_length, vocab_size] 或 [num_tokens, vocab_size]
             new_past_key_values: 更新后的 KV Cache (如果 use_cache=True)
         """
-        batch_size, seq_length = input_ids.shape
         device = input_ids.device
 
-        # 1. Embedding
-        hidden_states = self.wte(input_ids)
+        # 检测输入形状
+        if input_ids.dim() == 1:
+            # Paged attention: [num_tokens]
+            hidden_states = self.wte(input_ids)  # [num_tokens, hidden_size]
+            causal_mask = None  # Paged attention 不使用 attention_mask
+        else:
+            # 传统方式: [batch_size, seq_length]
+            batch_size, seq_length = input_ids.shape
 
-        # 2. 计算实际的序列长度（包括 past）
-        past_length = 0
-        if past_key_values is not None and len(past_key_values) > 0:
-            past_length = past_key_values[0][0].shape[2]  # key shape: [batch, heads, seq, dim]
+            # 1. Embedding
+            hidden_states = self.wte(input_ids)
 
-        total_length = past_length + seq_length
+            # 2. 计算实际的序列长度（包括 past）
+            past_length = 0
+            if past_key_values is not None and len(past_key_values) > 0:
+                past_length = past_key_values[0][0].shape[2]  # key shape: [batch, heads, seq, dim]
 
-        # 3. 生成 causal mask
-        causal_mask = make_causal_mask(seq_length, total_length, device)
+            total_length = past_length + seq_length
 
-        # 4. 处理 attention_mask (如果提供)
-        if attention_mask is not None:
-            # 转换为 4D: [batch, 1, 1, seq]
-            attention_mask = attention_mask[:, None, None, :]
-            attention_mask = (1.0 - attention_mask) * torch.finfo(hidden_states.dtype).min
-            # 合并到 causal_mask
-            causal_mask = causal_mask + attention_mask
+            # 3. 生成 causal mask
+            causal_mask = make_causal_mask(seq_length, total_length, device)
+
+            # 4. 处理 attention_mask (如果提供)
+            if attention_mask is not None:
+                # 转换为 4D: [batch, 1, 1, seq]
+                attention_mask = attention_mask[:, None, None, :]
+                attention_mask = (1.0 - attention_mask) * torch.finfo(hidden_states.dtype).min
+                # 合并到 causal_mask
+                causal_mask = causal_mask + attention_mask
 
         # 5. 通过所有层
         new_past_key_values = [] if use_cache else None
         for layer_idx, layer in enumerate(self.layers):
             layer_past = past_key_values[layer_idx] if past_key_values is not None else None
-            hidden_states, new_layer_past = layer(hidden_states, causal_mask, layer_past, use_cache)
+
+            # 检测是否使用 Paged Attention
+            if block_tables is not None:
+                # Paged Attention 模式
+                hidden_states, new_layer_past = layer(
+                    hidden_states,
+                    attention_mask=None,
+                    past_key_value=layer_past,
+                    use_cache=False,
+                    block_tables=block_tables,
+                    context_lens=context_lens,
+                    slot_mapping=slot_mapping,
+                )
+            else:
+                # 传统模式
+                hidden_states, new_layer_past = layer(
+                    hidden_states, causal_mask, layer_past, use_cache
+                )
+
             if use_cache:
                 new_past_key_values.append(new_layer_past)
 
