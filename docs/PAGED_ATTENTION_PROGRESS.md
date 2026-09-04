@@ -40,11 +40,23 @@
   - 9 个测试用例全部通过
   - 测试单块、多块、往返等场景
 
+**Step 2.2: Paged Attention 计算（已完成 ✅）**
+- ✅ 实现 `paged_attention_naive()` (`minillm/attention/paged_attention.py`)
+  - PyTorch 原生实现（用于验证正确性）
+  - 支持 prefill 和 decode 场景
+  - 支持 GQA (Grouped Query Attention)
+  - 支持批量处理多个序列
+  - 与标准 attention 数值一致性验证
+- ✅ 完整的单元测试 (`tests/attention/test_paged_attention.py`)
+  - 4 个测试用例全部通过
+  - 测试 decode、prefill、批量、GQA 等场景
+  - 与参考实现对比，误差 < 1e-3
+
 ### 📈 测试统计
 
 ```
-总测试数: 39 个
-通过: 39 个 ✅
+总测试数: 43 个
+通过: 43 个 ✅
 失败: 0 个
 覆盖率: 100%
 ```
@@ -53,6 +65,7 @@
 - BlockTable: 12 tests
 - BlockManager: 18 tests
 - CacheOps: 9 tests
+- PagedAttention: 4 tests
 
 ## 🏗️ 已实现的核心组件
 
@@ -95,6 +108,28 @@ def read_kv_from_cache(key_cache, value_cache, block_table, context_len, block_s
     """从 paged cache 读取完整的 K, V"""
 ```
 
+### 4. Paged Attention (paged_attention.py)
+```python
+def paged_attention_naive(
+    query, key, value,
+    key_cache, value_cache,
+    block_tables, context_lens, slot_mapping,
+    block_size, scale, num_kv_groups
+):
+    """
+    统一的 paged attention 实现（PyTorch 原生版本）
+
+    工作流程：
+    1. 将新的 K, V 写入 cache
+    2. 从 cache 读取完整的 K, V
+    3. 处理 GQA（如果需要）
+    4. 计算 attention
+    5. 返回 output
+
+    支持 prefill 和 decode 场景
+    """
+```
+
 ## 📝 代码文件清单
 
 **实现文件**：
@@ -102,12 +137,14 @@ def read_kv_from_cache(key_cache, value_cache, block_table, context_len, block_s
 - `minillm/attention/block_table.py` - BlockTable 类（125 行）
 - `minillm/attention/block_manager.py` - BlockManager 类（254 行）
 - `minillm/attention/cache_ops.py` - KV cache 读写（115 行）
+- `minillm/attention/paged_attention.py` - Paged Attention 计算（135 行）
 
 **测试文件**：
 - `tests/attention/__init__.py` - 测试模块
 - `tests/attention/test_block_table.py` - BlockTable 测试（130 行）
 - `tests/attention/test_block_manager.py` - BlockManager 测试（280 行）
 - `tests/attention/test_cache_ops.py` - CacheOps 测试（230 行）
+- `tests/attention/test_paged_attention.py` - PagedAttention 测试（280 行）
 
 **文档文件**：
 - `docs/PAGED_ATTENTION_PLAN.md` - 原始实现计划
@@ -115,16 +152,16 @@ def read_kv_from_cache(key_cache, value_cache, block_table, context_len, block_s
 - `docs/PAGED_ATTENTION_CORRECTED_PLAN.md` - 修正后的实现计划
 
 **总代码量**：
-- 实现代码：~500 行
-- 测试代码：~640 行
+- 实现代码：~630 行
+- 测试代码：~920 行
 - 文档：~1200 行
 
 ## 🎯 下一步计划
 
-### Phase 2: Paged Attention 计算（待实现）
+### Phase 2: Paged Attention 计算（已完成 ✅）
 
 **Step 2.2: 统一的 Paged Attention**
-- [ ] 实现 `paged_attention_naive()` - PyTorch 原生版本
+- ✅ 实现 `paged_attention_naive()` - PyTorch 原生版本
   - 用于验证正确性
   - 支持 prefill 和 decode
   - 包含完整的单元测试
@@ -209,17 +246,18 @@ def read_kv_from_cache(key_cache, value_cache, block_table, context_len, block_s
 
 ## ✨ 总结
 
-本阶段完成了 Paged Attention 的基础设施建设：
+本阶段完成了 Paged Attention 的基础设施和核心计算逻辑：
 
 ✅ **Block 管理系统**：完整的 block 分配、释放和追踪机制
 ✅ **KV Cache 操作**：高效的读写工具，支持非连续内存
-✅ **测试覆盖**：39 个测试用例，100% 通过率
+✅ **Paged Attention 计算**：PyTorch 原生实现，支持 prefill/decode 和 GQA
+✅ **测试覆盖**：43 个测试用例，100% 通过率
 ✅ **文档齐全**：详细的设计文档和实现计划
 
-下一步将实现核心的 Paged Attention 计算逻辑，这是整个系统的关键部分。
+下一步将进行系统集成：修改 Sequence、Scheduler、ModelRunner 和 Attention 层，将 Paged Attention 集成到推理引擎中。
 
 ---
 
-**生成时间**: 2026-09-04
-**实现者**: Claude (Opus 5) + User
+**更新时间**: 2026-09-04
+**实现者**: Claude (Sonnet 5) + User
 **项目**: miniLLM - Paged Attention Implementation
