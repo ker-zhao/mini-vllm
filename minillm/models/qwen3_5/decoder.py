@@ -45,15 +45,21 @@ class Qwen3_5DecoderLayer(nn.Module):
         position_embeddings: tuple[torch.Tensor, torch.Tensor] | None = None,
         attention_mask: torch.Tensor | None = None,
         kv_cache: tuple[torch.Tensor, torch.Tensor] | torch.Tensor | None = None,
+        block_tables: torch.Tensor | None = None,
+        context_lens: torch.Tensor | None = None,
+        slot_mapping: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, tuple[torch.Tensor, torch.Tensor] | torch.Tensor | None]:
         """
         Args:
-            hidden_states: [batch, seq_len, hidden_size]
+            hidden_states: [batch, seq_len, hidden_size] 或 [num_tokens, hidden_size]
             position_embeddings: (cos, sin) for RoPE，仅 full_attention 使用
             attention_mask: attention mask
             kv_cache: KV cache，格式根据注意力类型不同而不同
-                - full_attention: (key_cache, value_cache)
+                - full_attention: (key_cache, value_cache) 或 paged KV cache
                 - linear_attention: recurrent_state
+            block_tables: [batch_size, max_num_blocks] (paged attention)
+            context_lens: [batch_size] (paged attention)
+            slot_mapping: [num_tokens] (paged attention)
 
         Returns:
             (hidden_states, new_kv_cache)
@@ -71,12 +77,29 @@ class Qwen3_5DecoderLayer(nn.Module):
                 kv_cache=kv_cache,
             )
         else:  # full_attention
-            hidden_states, new_kv_cache = self.self_attn(
-                hidden_states,
-                position_embeddings=position_embeddings,
-                attention_mask=attention_mask,
-                kv_cache=kv_cache,
-            )
+            # 检测是否使用 Paged Attention
+            if block_tables is not None and isinstance(kv_cache, tuple) and len(kv_cache) == 2:
+                # Paged Attention: kv_cache 是 (key_cache, value_cache) 物理缓存
+                key_cache, value_cache = kv_cache
+                hidden_states, new_kv_cache = self.self_attn(
+                    hidden_states,
+                    position_embeddings=position_embeddings,
+                    attention_mask=attention_mask,
+                    kv_cache=None,  # 不使用传统 KV cache
+                    block_tables=block_tables,
+                    context_lens=context_lens,
+                    slot_mapping=slot_mapping,
+                    key_cache=key_cache,
+                    value_cache=value_cache,
+                )
+            else:
+                # 传统方式
+                hidden_states, new_kv_cache = self.self_attn(
+                    hidden_states,
+                    position_embeddings=position_embeddings,
+                    attention_mask=attention_mask,
+                    kv_cache=kv_cache,
+                )
 
         # Residual connection
         hidden_states = residual + hidden_states

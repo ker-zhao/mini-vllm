@@ -52,37 +52,60 @@ class Qwen3_5Model(nn.Module):
         position_ids: torch.Tensor | None = None,
         attention_mask: torch.Tensor | None = None,
         kv_caches: list[tuple[torch.Tensor, torch.Tensor] | torch.Tensor] | None = None,
+        block_tables: torch.Tensor | None = None,
+        context_lens: torch.Tensor | None = None,
+        slot_mapping: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, list[tuple[torch.Tensor, torch.Tensor] | torch.Tensor]]:
         """
         Args:
-            input_ids: [batch, seq_len]
+            input_ids: [batch, seq_len] 或 [num_tokens] (paged attention)
             position_ids: [batch, seq_len] 位置索引
             attention_mask: [batch, 1, seq_len, seq_len] 注意力掩码
-            kv_caches: 每层的 KV cache 列表
+            kv_caches: 每层的 KV cache 列表 (传统方式或 paged attention)
+            block_tables: [batch_size, max_num_blocks] (paged attention)
+            context_lens: [batch_size] (paged attention)
+            slot_mapping: [num_tokens] (paged attention)
 
         Returns:
             (hidden_states, new_kv_caches):
-                hidden_states: [batch, seq_len, hidden_size]
+                hidden_states: [batch, seq_len, hidden_size] 或 [num_tokens, hidden_size]
                 new_kv_caches: 更新后的 KV cache 列表
         """
-        batch_size, seq_len = input_ids.shape
+        # 检测输入形状
+        if input_ids.dim() == 1:
+            # Paged attention: [num_tokens]
+            num_tokens = input_ids.shape[0]
+            hidden_states = self.embed_tokens(input_ids)  # [num_tokens, hidden_size]
 
-        # Embedding
-        hidden_states = self.embed_tokens(input_ids)
+            # 生成位置编码
+            if position_ids is None:
+                position_ids = torch.arange(num_tokens, device=input_ids.device)
 
-        # 生成位置编码（用于 full attention 层）
-        if position_ids is None:
-            position_ids = torch.arange(seq_len, device=input_ids.device).unsqueeze(0)
-            position_ids = position_ids.expand(batch_size, -1)
+            position_embeddings = self.rotary_emb(hidden_states, position_ids)
+            attention_mask = None  # Paged attention 不使用 attention_mask
+        else:
+            # 传统方式: [batch, seq_len]
+            batch_size, seq_len = input_ids.shape
 
-        position_embeddings = self.rotary_emb(hidden_states, position_ids)
+            # Embedding
+            hidden_states = self.embed_tokens(input_ids)
 
-        # 创建因果掩码（如果未提供）
-        if attention_mask is None and seq_len > 1:
-            attention_mask = torch.triu(
-                torch.full((seq_len, seq_len), float("-inf"), device=input_ids.device), diagonal=1
-            )
-            attention_mask = attention_mask.unsqueeze(0).unsqueeze(0)  # [1, 1, seq_len, seq_len]
+            # 生成位置编码（用于 full attention 层）
+            if position_ids is None:
+                position_ids = torch.arange(seq_len, device=input_ids.device).unsqueeze(0)
+                position_ids = position_ids.expand(batch_size, -1)
+
+            position_embeddings = self.rotary_emb(hidden_states, position_ids)
+
+            # 创建因果掩码（如果未提供）
+            if attention_mask is None and seq_len > 1:
+                attention_mask = torch.triu(
+                    torch.full((seq_len, seq_len), float("-inf"), device=input_ids.device),
+                    diagonal=1,
+                )
+                attention_mask = attention_mask.unsqueeze(0).unsqueeze(
+                    0
+                )  # [1, 1, seq_len, seq_len]
 
         # 通过所有层
         new_kv_caches = []
@@ -96,6 +119,9 @@ class Qwen3_5Model(nn.Module):
                 position_embeddings=position_embeddings,
                 attention_mask=attention_mask,
                 kv_cache=layer_kv_cache,
+                block_tables=block_tables,
+                context_lens=context_lens,
+                slot_mapping=slot_mapping,
             )
 
             new_kv_caches.append(new_kv_cache)
@@ -210,18 +236,26 @@ class Qwen3_5ForCausalLM(nn.Module):
         position_ids: torch.Tensor | None = None,
         attention_mask: torch.Tensor | None = None,
         kv_caches: list[tuple[torch.Tensor, torch.Tensor] | torch.Tensor] | None = None,
-    ) -> tuple[torch.Tensor, list[tuple[torch.Tensor, torch.Tensor] | torch.Tensor]]:
+        block_tables: torch.Tensor | None = None,
+        context_lens: torch.Tensor | None = None,
+        slot_mapping: torch.Tensor | None = None,
+        use_cache: bool = True,
+    ) -> tuple[torch.Tensor, list[tuple[torch.Tensor, torch.Tensor] | torch.Tensor] | None]:
         """
         Args:
-            input_ids: [batch, seq_len]
+            input_ids: [batch, seq_len] 或 [num_tokens] (paged attention)
             position_ids: [batch, seq_len] 位置索引
             attention_mask: [batch, 1, seq_len, seq_len] 注意力掩码
             kv_caches: 每层的 KV cache 列表
+            block_tables: [batch_size, max_num_blocks] (paged attention)
+            context_lens: [batch_size] (paged attention)
+            slot_mapping: [num_tokens] (paged attention)
+            use_cache: 是否返回 KV cache
 
         Returns:
             (logits, new_kv_caches):
-                logits: [batch, seq_len, vocab_size]
-                new_kv_caches: 更新后的 KV cache 列表
+                logits: [batch, seq_len, vocab_size] 或 [num_tokens, vocab_size]
+                new_kv_caches: 更新后的 KV cache 列表（如果 use_cache=False 则为 None）
         """
         # 通过基础模型
         hidden_states, new_kv_caches = self.model(
@@ -229,10 +263,16 @@ class Qwen3_5ForCausalLM(nn.Module):
             position_ids=position_ids,
             attention_mask=attention_mask,
             kv_caches=kv_caches,
+            block_tables=block_tables,
+            context_lens=context_lens,
+            slot_mapping=slot_mapping,
         )
 
         # 计算 logits
         logits = self.lm_head(hidden_states)
+
+        if not use_cache:
+            new_kv_caches = None
 
         return logits, new_kv_caches
 
