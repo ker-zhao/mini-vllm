@@ -1,7 +1,7 @@
 import torch
 import torch.nn as nn
 
-from minillm.attention.paged_attention import paged_attention_naive
+from minillm.attention import paged_attention
 from minillm.config.qwen3_5_config import Qwen3_5Config
 from minillm.layers.rms_norm import Qwen3_5RMSNorm
 from minillm.layers.rotary_embedding import apply_rotary_pos_emb
@@ -272,7 +272,7 @@ class Qwen3_5Attention(nn.Module):
         ]  # [num_blocks, block_size, num_kv_heads, head_dim]
         layer_value_cache = value_cache[self.layer_idx]
 
-        attn_output = paged_attention_naive(
+        attn_output = paged_attention(
             query=query_states,
             key=key_states,
             value=value_states,

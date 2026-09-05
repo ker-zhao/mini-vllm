@@ -12,6 +12,7 @@ def reference_attention(
     value: torch.Tensor,
     scale: float,
     num_kv_groups: int = 1,
+    is_decode: bool = False,
 ) -> torch.Tensor:
     """
     参考实现：标准的 scaled dot-product attention.
@@ -22,6 +23,7 @@ def reference_attention(
         value: [num_tokens, num_kv_heads, head_dim]
         scale: attention scale factor
         num_kv_groups: 每个 KV head 对应多少个 Q heads (用于 GQA)
+        is_decode: 是否是 decode 场景（单token query可以attend所有历史）
 
     Returns:
         output: [num_tokens, num_heads, head_dim]
@@ -43,7 +45,11 @@ def reference_attention(
     k = key.transpose(0, 1).unsqueeze(0)
     v = value.transpose(0, 1).unsqueeze(0)
 
-    output = torch.nn.functional.scaled_dot_product_attention(q, k, v, scale=scale, is_causal=True)
+    # Decode场景不使用causal mask（新token可以attend所有历史）
+    # Prefill场景使用causal mask
+    output = torch.nn.functional.scaled_dot_product_attention(
+        q, k, v, scale=scale, is_causal=(not is_decode)
+    )
 
     # 转回 [num_tokens, num_heads, head_dim]
     return output.squeeze(0).transpose(0, 1)
@@ -126,8 +132,10 @@ class TestPagedAttentionNaive:
         )  # [context_len+1, num_kv_heads, head_dim]
         full_value = torch.cat(full_value_list + [new_value], dim=0)
 
-        # 3. 计算参考 attention
-        output_ref = reference_attention(query, full_key, full_value, scale, num_kv_groups)
+        # 3. 计算参考 attention (decode场景：单个query可以attend所有历史)
+        output_ref = reference_attention(
+            query, full_key, full_value, scale, num_kv_groups, is_decode=True
+        )
 
         # 验证
         assert output_paged.shape == output_ref.shape
@@ -236,16 +244,21 @@ class TestPagedAttentionNaive:
             batch_size, num_kv_heads, head_dim, dtype=torch.float32, device=device
         )
 
-        # Slot mapping
-        slot_mapping = torch.tensor(
-            [
-                context_lens[0].item(),  # seq 0 的下一个位置
-                context_lens[1].item(),  # seq 1 的下一个位置
-                context_lens[2].item(),  # seq 2 的下一个位置
-            ],
-            dtype=torch.long,
-            device=device,
-        )
+        # Slot mapping (物理 slot ID = physical_block * block_size + offset)
+        slot_mapping = []
+        for batch_idx in range(batch_size):
+            context_len = context_lens[batch_idx].item()
+            # 新 token 的逻辑位置
+            logical_pos = context_len
+            # 计算逻辑 block 和 offset
+            logical_block = logical_pos // block_size
+            offset_in_block = logical_pos % block_size
+            # 获取物理 block
+            physical_block = block_tables[batch_idx, logical_block].item()
+            # 计算物理 slot
+            physical_slot = physical_block * block_size + offset_in_block
+            slot_mapping.append(physical_slot)
+        slot_mapping = torch.tensor(slot_mapping, dtype=torch.long, device=device)
 
         # Paged attention 输出
         output_paged = paged_attention_naive(
@@ -284,9 +297,14 @@ class TestPagedAttentionNaive:
             full_key = torch.cat(full_key_list + [new_key[batch_idx : batch_idx + 1]], dim=0)
             full_value = torch.cat(full_value_list + [new_value[batch_idx : batch_idx + 1]], dim=0)
 
-            # 计算 attention
+            # 计算 attention (decode场景)
             output_ref = reference_attention(
-                query[batch_idx : batch_idx + 1], full_key, full_value, scale, num_kv_groups
+                query[batch_idx : batch_idx + 1],
+                full_key,
+                full_value,
+                scale,
+                num_kv_groups,
+                is_decode=True,
             )
             outputs_ref.append(output_ref)
 
@@ -359,7 +377,9 @@ class TestPagedAttentionNaive:
         full_key = torch.cat(full_key_list + [new_key], dim=0)
         full_value = torch.cat(full_value_list + [new_value], dim=0)
 
-        output_ref = reference_attention(query, full_key, full_value, scale, num_kv_groups)
+        output_ref = reference_attention(
+            query, full_key, full_value, scale, num_kv_groups, is_decode=True
+        )
 
         # 验证
         assert output_paged.shape == output_ref.shape

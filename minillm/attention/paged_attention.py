@@ -70,6 +70,9 @@ def paged_attention_naive(
     # 2. 逐序列处理
     batch_size = block_tables.shape[0]
 
+    # 检测是否是decode场景（每个batch一个token）
+    is_decode = query.shape[0] == batch_size
+
     outputs = []
     query_idx = 0
 
@@ -77,25 +80,24 @@ def paged_attention_naive(
         context_len = context_lens[batch_idx].item()
 
         # 计算当前序列有多少个 query tokens
-        # 对于 decode: 1 个 token
-        # 对于 prefill: 可能有多个 tokens
-        if batch_idx < batch_size - 1:
-            next_context_len = context_lens[batch_idx + 1].item()
-            # 找到下一个序列的第一个 slot
-            next_slot_start = (
-                slot_mapping[query_idx:]
-                .tolist()
-                .index(
-                    next_context_len - (next_context_len % block_size)
-                    if next_context_len % block_size == 0
-                    else (next_context_len // block_size) * block_size
-                    + (next_context_len % block_size)
-                )
-            )
-            num_query_tokens = next_slot_start
+        if is_decode:
+            # Decode: 每个序列1个token
+            num_query_tokens = 1
         else:
-            # 最后一个序列：剩余所有 tokens
-            num_query_tokens = query.shape[0] - query_idx
+            # Prefill: 需要根据slot_mapping推断
+            if batch_idx < batch_size - 1:
+                # 查找下一个序列的起始位置
+                next_context_len = context_lens[batch_idx + 1].item()
+                # 下一个序列的第一个slot应该是其context_len
+                try:
+                    next_slot_start = slot_mapping[query_idx:].tolist().index(next_context_len)
+                    num_query_tokens = next_slot_start
+                except ValueError:
+                    # 如果找不到，可能是最后一个序列
+                    num_query_tokens = query.shape[0] - query_idx
+            else:
+                # 最后一个序列：剩余所有 tokens
+                num_query_tokens = query.shape[0] - query_idx
 
         # 当前序列的 queries
         seq_queries = query[
@@ -129,14 +131,29 @@ def paged_attention_naive(
         k = full_key.transpose(0, 1).unsqueeze(0)  # [1, num_heads, new_context_len, head_dim]
         v = full_value.transpose(0, 1).unsqueeze(0)  # [1, num_heads, new_context_len, head_dim]
 
-        # 使用 PyTorch 的 scaled_dot_product_attention
-        attn_output = torch.nn.functional.scaled_dot_product_attention(
-            q,
-            k,
-            v,
-            scale=scale,
-            is_causal=True,
-        )
+        # 创建 causal mask
+        # 对于 decode: query tokens 在位置 [context_len, context_len+num_query_tokens)
+        # 可以 attend 到位置 [0, context_len+num_query_tokens) 中 <= 自己位置的所有tokens
+        # 对于 prefill: query tokens 在位置 [0, num_query_tokens)
+        # 可以 attend 到 <= 自己位置的所有tokens
+        if num_query_tokens == 1 and context_len > 0:
+            # Decode: 单个新token可以attend到所有历史tokens（包括自己）
+            attn_output = torch.nn.functional.scaled_dot_product_attention(
+                q,
+                k,
+                v,
+                scale=scale,
+                is_causal=False,
+            )
+        else:
+            # Prefill: 使用标准的causal mask
+            attn_output = torch.nn.functional.scaled_dot_product_attention(
+                q,
+                k,
+                v,
+                scale=scale,
+                is_causal=True,
+            )
         # attn_output: [1, num_heads, num_query_tokens, head_dim]
 
         # 转回 [num_query_tokens, num_heads, head_dim]
