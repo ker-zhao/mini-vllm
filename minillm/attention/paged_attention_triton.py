@@ -319,7 +319,7 @@ def paged_attention_triton(
 
     if is_decode:
         # Decode 路径：使用优化的 decode kernel
-        BLOCK_N = 16  # 每次处理 16 个 KV tokens
+        block_n = 16  # 每次处理 16 个 KV tokens
         max_num_blocks = block_tables.shape[1]  # max_num_blocks from block_tables shape
 
         grid = (batch_size, num_heads)
@@ -345,7 +345,7 @@ def paged_attention_triton(
             num_kv_heads=num_kv_heads,
             head_dim=head_dim,
             block_size=block_size,
-            BLOCK_N=BLOCK_N,
+            block_n=block_n,
             max_num_blocks=max_num_blocks,
         )
     else:
