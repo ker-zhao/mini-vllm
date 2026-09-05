@@ -73,6 +73,16 @@ def read_kv_from_cache(
         >>> key.shape
         torch.Size([35, 8, 128])
     """
+    # Handle empty context
+    if context_len == 0:
+        num_kv_heads = key_cache.shape[2]
+        head_dim = key_cache.shape[3]
+        device = key_cache.device
+        dtype = key_cache.dtype
+        empty_key = torch.empty(0, num_kv_heads, head_dim, device=device, dtype=dtype)
+        empty_value = torch.empty(0, num_kv_heads, head_dim, device=device, dtype=dtype)
+        return empty_key, empty_value
+
     num_blocks_needed = (context_len + block_size - 1) // block_size
 
     # 收集所有 blocks 的 K, V
