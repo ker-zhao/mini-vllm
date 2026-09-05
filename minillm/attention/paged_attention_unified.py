@@ -1,17 +1,10 @@
 """Adapter layer for unified_attention to work with miniLLM's paged attention interface."""
 
 import torch
+import triton
 
 from minillm.attention.cache_ops import write_kv_to_cache
 from minillm.attention.triton_unified_attention import unified_attention
-
-try:
-    import triton
-
-    TRITON_AVAILABLE = True
-except ImportError:
-    TRITON_AVAILABLE = False
-    triton = None
 
 
 def paged_attention_triton_unified(
@@ -52,9 +45,6 @@ def paged_attention_triton_unified(
     Returns:
         Attention output, shape [num_tokens, num_heads, head_dim]
     """
-    if not TRITON_AVAILABLE:
-        raise RuntimeError("Triton is not available")
-
     # 1. 将新的 K, V 写入 cache
     write_kv_to_cache(key, value, key_cache, value_cache, slot_mapping, block_size)
 

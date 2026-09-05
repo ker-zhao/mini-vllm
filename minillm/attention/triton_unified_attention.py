@@ -9,16 +9,8 @@ Simplified version without FP8 quantization, tensor descriptors, and other advan
 from typing import Any
 
 import torch
-
-try:
-    import triton
-    import triton.language as tl
-
-    TRITON_AVAILABLE = True
-except ImportError:
-    TRITON_AVAILABLE = False
-    triton = None
-    tl = None
+import triton
+import triton.language as tl
 
 from minillm.attention.triton_attention_helpers import (
     apply_alibi_to_score,
@@ -34,373 +26,370 @@ from minillm.attention.triton_attention_helpers import (
     store_segm_reduce_scalars,
 )
 
-if TRITON_AVAILABLE:
 
-    @triton.jit
-    def kernel_unified_attention(
-        # Output destination for the 2D path.  In 3D mode per-segment partials
-        # go to the ``segm_*`` tensors (see bottom of signature) and
-        # ``output_ptr`` is unused (callers may pass any non-null pointer).
-        output_ptr,
-        # Inputs
-        query_ptr,
-        key_cache_ptr,
-        value_cache_ptr,
-        sink_ptr,
-        block_tables_ptr,
-        seq_lens_ptr,
-        alibi_slopes_ptr,
-        qq_bias_ptr,
-        # Scalars
-        scale,
-        softcap,
-        num_query_heads: tl.constexpr,  # int
-        num_queries_per_kv: tl.constexpr,  # int
-        block_table_stride: tl.int64,  # int
-        query_stride_0: tl.int64,  # int
-        query_stride_1: tl.int64,  # int, should be equal to head_size
-        output_stride_0: tl.int64,  # int
-        output_stride_1: tl.int64,  # int, should be equal to head_size
-        qq_bias_stride_0: tl.int64,  # int
-        BLOCK_SIZE: tl.constexpr,  # int
-        TILE_SIZE: tl.constexpr,  # int must be power of 2
-        HEAD_SIZE: tl.constexpr,  # int
-        HEAD_SIZE_PADDED: tl.constexpr,  # int, must be power of 2
-        USE_ALIBI_SLOPES: tl.constexpr,  # bool
-        USE_ALIBI_SQRT: tl.constexpr,  # bool
-        USE_QQ_BIAS: tl.constexpr,  # bool
-        USE_SOFTCAP: tl.constexpr,  # bool
-        USE_SINKS: tl.constexpr,  # bool
-        SLIDING_WINDOW: tl.constexpr,  # int
-        USE_CAUSAL: tl.constexpr,  # bool
-        USE_PER_SEQ_CAUSAL: tl.constexpr,  # bool
-        per_seq_causal_ptr,  # [num_seqs] bool, or None
-        USE_MM_PREFIX: tl.constexpr,  # bool
-        MAX_MM_RANGES: tl.constexpr,  # int
-        mm_prefix_range_ptr,
-        stride_k_cache_0: tl.int64,  # int
-        stride_k_cache_1: tl.int64,  # int
-        stride_k_cache_2: tl.int64,  # int
-        stride_k_cache_3: tl.constexpr,  # int
-        stride_v_cache_0: tl.int64,  # int
-        stride_v_cache_1: tl.int64,  # int
-        stride_v_cache_2: tl.int64,  # int
-        stride_v_cache_3: tl.constexpr,  # int
-        query_start_len_ptr,
-        BLOCK_Q: tl.constexpr,
-        num_seqs: tl.int32,
-        BLOCK_M: tl.constexpr,
-        NUM_SEGMENTS_PER_SEQ: tl.constexpr,
-        # Toggles 2D vs 3D layout.  The 2D path runs the full sequence in one
-        # tile loop and writes to ``output_ptr``.  The 3D path scopes the loop
-        # to ``[segm_idx, segm_idx+1) × tiles_per_segment`` and writes
-        # per-segment partials, finalized by ``reduce_segments``.
-        IS_3D: tl.constexpr,
-        # Per-segment outputs: used in 3D mode; unused in 2D (IS_3D=False).
-        segm_output_ptr=None,
-        segm_max_ptr=None,
-        segm_expsum_ptr=None,
-        CHUNK_LOOKBACK: tl.constexpr = -1,
-        CHUNK_SIZE: tl.constexpr = -1,
-    ):
-        q_block_global_idx = tl.program_id(0)
-        kv_head_idx = tl.program_id(1)
-        segm_idx = tl.program_id(2) if IS_3D else 0
+@triton.jit
+def kernel_unified_attention(
+    # Output destination for the 2D path.  In 3D mode per-segment partials
+    # go to the ``segm_*`` tensors (see bottom of signature) and
+    # ``output_ptr`` is unused (callers may pass any non-null pointer).
+    output_ptr,
+    # Inputs
+    query_ptr,
+    key_cache_ptr,
+    value_cache_ptr,
+    sink_ptr,
+    block_tables_ptr,
+    seq_lens_ptr,
+    alibi_slopes_ptr,
+    qq_bias_ptr,
+    # Scalars
+    scale,
+    softcap,
+    num_query_heads: tl.constexpr,  # int
+    num_queries_per_kv: tl.constexpr,  # int
+    block_table_stride: tl.int64,  # int
+    query_stride_0: tl.int64,  # int
+    query_stride_1: tl.int64,  # int, should be equal to head_size
+    output_stride_0: tl.int64,  # int
+    output_stride_1: tl.int64,  # int, should be equal to head_size
+    qq_bias_stride_0: tl.int64,  # int
+    BLOCK_SIZE: tl.constexpr,  # int
+    TILE_SIZE: tl.constexpr,  # int must be power of 2
+    HEAD_SIZE: tl.constexpr,  # int
+    HEAD_SIZE_PADDED: tl.constexpr,  # int, must be power of 2
+    USE_ALIBI_SLOPES: tl.constexpr,  # bool
+    USE_ALIBI_SQRT: tl.constexpr,  # bool
+    USE_QQ_BIAS: tl.constexpr,  # bool
+    USE_SOFTCAP: tl.constexpr,  # bool
+    USE_SINKS: tl.constexpr,  # bool
+    SLIDING_WINDOW: tl.constexpr,  # int
+    USE_CAUSAL: tl.constexpr,  # bool
+    USE_PER_SEQ_CAUSAL: tl.constexpr,  # bool
+    per_seq_causal_ptr,  # [num_seqs] bool, or None
+    USE_MM_PREFIX: tl.constexpr,  # bool
+    MAX_MM_RANGES: tl.constexpr,  # int
+    mm_prefix_range_ptr,
+    stride_k_cache_0: tl.int64,  # int
+    stride_k_cache_1: tl.int64,  # int
+    stride_k_cache_2: tl.int64,  # int
+    stride_k_cache_3: tl.constexpr,  # int
+    stride_v_cache_0: tl.int64,  # int
+    stride_v_cache_1: tl.int64,  # int
+    stride_v_cache_2: tl.int64,  # int
+    stride_v_cache_3: tl.constexpr,  # int
+    query_start_len_ptr,
+    BLOCK_Q: tl.constexpr,
+    num_seqs: tl.int32,
+    BLOCK_M: tl.constexpr,
+    NUM_SEGMENTS_PER_SEQ: tl.constexpr,
+    # Toggles 2D vs 3D layout.  The 2D path runs the full sequence in one
+    # tile loop and writes to ``output_ptr``.  The 3D path scopes the loop
+    # to ``[segm_idx, segm_idx+1) × tiles_per_segment`` and writes
+    # per-segment partials, finalized by ``reduce_segments``.
+    IS_3D: tl.constexpr,
+    # Per-segment outputs: used in 3D mode; unused in 2D (IS_3D=False).
+    segm_output_ptr=None,
+    segm_max_ptr=None,
+    segm_expsum_ptr=None,
+    CHUNK_LOOKBACK: tl.constexpr = -1,
+    CHUNK_SIZE: tl.constexpr = -1,
+):
+    q_block_global_idx = tl.program_id(0)
+    kv_head_idx = tl.program_id(1)
+    segm_idx = tl.program_id(2) if IS_3D else 0
 
-        (
-            seq_idx,
-            q_block_local_idx,
-            cur_batch_in_all_start_index,
-            cur_batch_query_len,
-            seq_len,
-        ) = resolve_seq_and_query_len(
-            query_start_len_ptr, seq_lens_ptr, q_block_global_idx, num_seqs, BLOCK_Q
-        )
+    (
+        seq_idx,
+        q_block_local_idx,
+        cur_batch_in_all_start_index,
+        cur_batch_query_len,
+        seq_len,
+    ) = resolve_seq_and_query_len(
+        query_start_len_ptr, seq_lens_ptr, q_block_global_idx, num_seqs, BLOCK_Q
+    )
 
-        if q_block_local_idx * BLOCK_Q >= cur_batch_query_len:
+    if q_block_local_idx * BLOCK_Q >= cur_batch_query_len:
+        return
+
+    if IS_3D:
+        tiles_per_segment = cdiv_fn(seq_len, NUM_SEGMENTS_PER_SEQ * TILE_SIZE)
+        if segm_idx * tiles_per_segment * TILE_SIZE >= seq_len:
             return
+    else:
+        tiles_per_segment = 0
 
-        if IS_3D:
-            tiles_per_segment = cdiv_fn(seq_len, NUM_SEGMENTS_PER_SEQ * TILE_SIZE)
-            if segm_idx * tiles_per_segment * TILE_SIZE >= seq_len:
-                return
-        else:
-            tiles_per_segment = 0
+    offs_m = tl.arange(0, BLOCK_M)
+    offs_d = tl.arange(0, HEAD_SIZE_PADDED)
+    offs_t = tl.arange(0, TILE_SIZE)
+    query_pos = q_block_local_idx * BLOCK_Q + offs_m // num_queries_per_kv
 
-        offs_m = tl.arange(0, BLOCK_M)
-        offs_d = tl.arange(0, HEAD_SIZE_PADDED)
-        offs_t = tl.arange(0, TILE_SIZE)
-        query_pos = q_block_local_idx * BLOCK_Q + offs_m // num_queries_per_kv
+    query_offset_0 = cur_batch_in_all_start_index + query_pos
+    query_offset_1 = kv_head_idx * num_queries_per_kv + offs_m % num_queries_per_kv
+    query_offset = (
+        query_offset_0[:, None] * query_stride_0
+        + query_offset_1[:, None] * query_stride_1
+        + offs_d[None, :]
+    )
 
-        query_offset_0 = cur_batch_in_all_start_index + query_pos
-        query_offset_1 = kv_head_idx * num_queries_per_kv + offs_m % num_queries_per_kv
-        query_offset = (
-            query_offset_0[:, None] * query_stride_0
-            + query_offset_1[:, None] * query_stride_1
-            + offs_d[None, :]
+    dim_mask = tl.where(offs_d < HEAD_SIZE, 1, 0).to(tl.int1)
+    query_mask_0 = tl.where(query_pos < cur_batch_query_len, 1, 0).to(tl.int1)
+    query_mask_1 = tl.where(query_offset_1 < num_query_heads, 1, 0).to(tl.int1)
+
+    # Q : (BLOCK_M, HEAD_SIZE_PADDED)
+    Q = tl.load(
+        query_ptr + query_offset,
+        mask=dim_mask[None, :] & query_mask_0[:, None] & query_mask_1[:, None],
+        other=0.0,
+    )
+
+    block_table_offset = seq_idx * block_table_stride
+
+    M = init_softmax_M(sink_ptr, query_offset_1, query_mask_1, segm_idx, BLOCK_M, USE_SINKS, IS_3D)
+    L = tl.full([BLOCK_M], 1.0, dtype=tl.float32)
+    # acc : (BLOCK_M, HEAD_SIZE_PADDED)
+    acc = tl.zeros([BLOCK_M, HEAD_SIZE_PADDED], dtype=tl.float32)
+    score_scale = scale
+
+    context_len = seq_len - cur_batch_query_len
+
+    if USE_ALIBI_SLOPES:
+        alibi_slope = tl.load(alibi_slopes_ptr + query_offset_1, mask=query_mask_1, other=0.0)
+
+    if USE_QQ_BIAS:
+        qq_bias_row_ptrs = qq_bias_ptr + query_pos[:, None] * qq_bias_stride_0
+
+    loop_lo, loop_hi, max_seq_prefix_len = compute_tile_loop_bounds(
+        context_len,
+        seq_len,
+        cur_batch_query_len,
+        q_block_local_idx,
+        segm_idx,
+        tiles_per_segment,
+        TILE_SIZE,
+        BLOCK_M,
+        BLOCK_Q,
+        num_queries_per_kv,
+        SLIDING_WINDOW,
+        USE_MM_PREFIX,
+        IS_3D,
+        USE_CAUSAL,
+        USE_PER_SEQ_CAUSAL,
+        CHUNK_LOOKBACK,
+        CHUNK_SIZE,
+    )
+
+    # iterate through tiles
+    for j in range(loop_lo, loop_hi):
+        seq_offset = j * TILE_SIZE + offs_t
+        tile_mask = seq_offset < max_seq_prefix_len
+
+        physical_block_idx = tl.load(
+            block_tables_ptr + block_table_offset + seq_offset // BLOCK_SIZE
+        ).to(tl.int64)
+
+        v_offset = (
+            physical_block_idx[:, None] * stride_v_cache_0
+            + kv_head_idx * stride_v_cache_2
+            + offs_d[None, :] * stride_v_cache_3
+            + (seq_offset % BLOCK_SIZE)[:, None] * stride_v_cache_1
         )
-
-        dim_mask = tl.where(offs_d < HEAD_SIZE, 1, 0).to(tl.int1)
-        query_mask_0 = tl.where(query_pos < cur_batch_query_len, 1, 0).to(tl.int1)
-        query_mask_1 = tl.where(query_offset_1 < num_query_heads, 1, 0).to(tl.int1)
-
-        # Q : (BLOCK_M, HEAD_SIZE_PADDED)
-        Q = tl.load(
-            query_ptr + query_offset,
-            mask=dim_mask[None, :] & query_mask_0[:, None] & query_mask_1[:, None],
+        k_offset = (
+            physical_block_idx[None, :] * stride_k_cache_0
+            + kv_head_idx * stride_k_cache_2
+            + offs_d[:, None] * stride_k_cache_3
+            + (seq_offset % BLOCK_SIZE)[None, :] * stride_k_cache_1
+        )
+        # K : (HEAD_SIZE, TILE_SIZE)
+        K = tl.load(
+            key_cache_ptr + k_offset,
+            mask=dim_mask[:, None] & tile_mask[None, :],
+            other=0.0,
+        )
+        # V : (TILE_SIZE, HEAD_SIZE)
+        V = tl.load(
+            value_cache_ptr + v_offset,
+            mask=dim_mask[None, :] & tile_mask[:, None],
             other=0.0,
         )
 
-        block_table_offset = seq_idx * block_table_stride
-
-        M = init_softmax_M(
-            sink_ptr, query_offset_1, query_mask_1, segm_idx, BLOCK_M, USE_SINKS, IS_3D
-        )
-        L = tl.full([BLOCK_M], 1.0, dtype=tl.float32)
-        # acc : (BLOCK_M, HEAD_SIZE_PADDED)
-        acc = tl.zeros([BLOCK_M, HEAD_SIZE_PADDED], dtype=tl.float32)
-        score_scale = scale
-
-        context_len = seq_len - cur_batch_query_len
-
-        if USE_ALIBI_SLOPES:
-            alibi_slope = tl.load(alibi_slopes_ptr + query_offset_1, mask=query_mask_1, other=0.0)
-
-        if USE_QQ_BIAS:
-            qq_bias_row_ptrs = qq_bias_ptr + query_pos[:, None] * qq_bias_stride_0
-
-        loop_lo, loop_hi, max_seq_prefix_len = compute_tile_loop_bounds(
-            context_len,
+        query_abs_pos = context_len + query_pos[:, None]
+        seq_mask = compute_kv_seq_mask(
+            query_abs_pos,
+            seq_offset,
+            seq_idx,
             seq_len,
-            cur_batch_query_len,
-            q_block_local_idx,
-            segm_idx,
-            tiles_per_segment,
-            TILE_SIZE,
-            BLOCK_M,
-            BLOCK_Q,
-            num_queries_per_kv,
+            mm_prefix_range_ptr,
             SLIDING_WINDOW,
             USE_MM_PREFIX,
-            IS_3D,
+            MAX_MM_RANGES,
             USE_CAUSAL,
             USE_PER_SEQ_CAUSAL,
+            per_seq_causal_ptr,
+            None,  # rswa_prefix_lens_ptr
+            0,  # R_SWA_WINDOW
+            False,  # USE_R_SWA
             CHUNK_LOOKBACK,
             CHUNK_SIZE,
+            False,  # MM_PREFIX_CLAMP_SW
         )
 
-        # iterate through tiles
-        for j in range(loop_lo, loop_hi):
-            seq_offset = j * TILE_SIZE + offs_t
-            tile_mask = seq_offset < max_seq_prefix_len
+        # S : (BLOCK_M, TILE_SIZE)
+        S = tl.zeros(shape=(BLOCK_M, TILE_SIZE), dtype=tl.float32)
+        S += score_scale * tl.dot(Q, K)
 
-            physical_block_idx = tl.load(
-                block_tables_ptr + block_table_offset + seq_offset // BLOCK_SIZE
-            ).to(tl.int64)
+        if USE_SOFTCAP:
+            S = apply_softcap(S, softcap)
 
-            v_offset = (
-                physical_block_idx[:, None] * stride_v_cache_0
-                + kv_head_idx * stride_v_cache_2
-                + offs_d[None, :] * stride_v_cache_3
-                + (seq_offset % BLOCK_SIZE)[:, None] * stride_v_cache_1
-            )
-            k_offset = (
-                physical_block_idx[None, :] * stride_k_cache_0
-                + kv_head_idx * stride_k_cache_2
-                + offs_d[:, None] * stride_k_cache_3
-                + (seq_offset % BLOCK_SIZE)[None, :] * stride_k_cache_1
-            )
-            # K : (HEAD_SIZE, TILE_SIZE)
-            K = tl.load(
-                key_cache_ptr + k_offset,
-                mask=dim_mask[:, None] & tile_mask[None, :],
-                other=0.0,
-            )
-            # V : (TILE_SIZE, HEAD_SIZE)
-            V = tl.load(
-                value_cache_ptr + v_offset,
-                mask=dim_mask[None, :] & tile_mask[:, None],
-                other=0.0,
+        S = tl.where(query_mask_1[:, None] & query_mask_0[:, None] & seq_mask, S, float("-inf"))
+
+        if USE_ALIBI_SLOPES:
+            S = apply_alibi_to_score(
+                S, alibi_slope, seq_offset, context_len, query_pos, USE_ALIBI_SQRT
             )
 
-            query_abs_pos = context_len + query_pos[:, None]
-            seq_mask = compute_kv_seq_mask(
-                query_abs_pos,
-                seq_offset,
-                seq_idx,
-                seq_len,
-                mm_prefix_range_ptr,
-                SLIDING_WINDOW,
-                USE_MM_PREFIX,
-                MAX_MM_RANGES,
-                USE_CAUSAL,
-                USE_PER_SEQ_CAUSAL,
-                per_seq_causal_ptr,
-                None,  # rswa_prefix_lens_ptr
-                0,  # R_SWA_WINDOW
-                False,  # USE_R_SWA
-                CHUNK_LOOKBACK,
-                CHUNK_SIZE,
-                False,  # MM_PREFIX_CLAMP_SW
-            )
+        if USE_QQ_BIAS:
+            S += load_qq_bias_tile(qq_bias_row_ptrs, seq_offset, context_len, qq_bias_stride_0)
 
-            # S : (BLOCK_M, TILE_SIZE)
-            S = tl.zeros(shape=(BLOCK_M, TILE_SIZE), dtype=tl.float32)
-            S += score_scale * tl.dot(Q, K)
+        M, L, P, alpha = softmax_step(S, M, L)
+        acc = acc * alpha[:, None]
 
-            if USE_SOFTCAP:
-                S = apply_softcap(S, softcap)
-
-            S = tl.where(query_mask_1[:, None] & query_mask_0[:, None] & seq_mask, S, float("-inf"))
-
-            if USE_ALIBI_SLOPES:
-                S = apply_alibi_to_score(
-                    S, alibi_slope, seq_offset, context_len, query_pos, USE_ALIBI_SQRT
+        if SLIDING_WINDOW:
+            qpos_lo = q_block_local_idx * BLOCK_Q
+            dist = context_len + qpos_lo - seq_offset[:, None]
+            if USE_PER_SEQ_CAUSAL:
+                is_causal_seq = tl.load(per_seq_causal_ptr + seq_idx)
+                sw_mask_v = tl.where(
+                    is_causal_seq,
+                    dist < SLIDING_WINDOW,
+                    (dist < SLIDING_WINDOW) & (dist > -SLIDING_WINDOW),
                 )
+            elif USE_CAUSAL:
+                sw_mask_v = dist < SLIDING_WINDOW
+            else:
+                sw_mask_v = (dist < SLIDING_WINDOW) & (dist > -SLIDING_WINDOW)
+            V = tl.where(sw_mask_v, V, 0.0)
 
-            if USE_QQ_BIAS:
-                S += load_qq_bias_tile(qq_bias_row_ptrs, seq_offset, context_len, qq_bias_stride_0)
+        acc += tl.dot(P.to(V.dtype), V)
 
-            M, L, P, alpha = softmax_step(S, M, L)
-            acc = acc * alpha[:, None]
-
-            if SLIDING_WINDOW:
-                qpos_lo = q_block_local_idx * BLOCK_Q
-                dist = context_len + qpos_lo - seq_offset[:, None]
-                if USE_PER_SEQ_CAUSAL:
-                    is_causal_seq = tl.load(per_seq_causal_ptr + seq_idx)
-                    sw_mask_v = tl.where(
-                        is_causal_seq,
-                        dist < SLIDING_WINDOW,
-                        (dist < SLIDING_WINDOW) & (dist > -SLIDING_WINDOW),
-                    )
-                elif USE_CAUSAL:
-                    sw_mask_v = dist < SLIDING_WINDOW
-                else:
-                    sw_mask_v = (dist < SLIDING_WINDOW) & (dist > -SLIDING_WINDOW)
-                V = tl.where(sw_mask_v, V, 0.0)
-
-            acc += tl.dot(P.to(V.dtype), V)
-
-        # ---- Epilogue ---------------------------------------------------------
-        if IS_3D:
-            # Store per-segment partials; finalized by ``reduce_segments``.
-            segm_output_offset = (
-                query_offset_0[:, None].to(tl.int64)
-                * (num_query_heads * NUM_SEGMENTS_PER_SEQ * HEAD_SIZE_PADDED)
-                + query_offset_1[:, None] * (NUM_SEGMENTS_PER_SEQ * HEAD_SIZE_PADDED)
-                + segm_idx * HEAD_SIZE_PADDED
-                + tl.arange(0, HEAD_SIZE_PADDED)[None, :]
-            )
-            tl.store(
-                segm_output_ptr + segm_output_offset,
-                acc,
-                mask=dim_mask[None, :] & query_mask_0[:, None] & query_mask_1[:, None],
-            )
-            store_segm_reduce_scalars(
-                segm_max_ptr,
-                segm_expsum_ptr,
-                query_offset_0,
-                query_offset_1,
-                segm_idx,
-                M,
-                L,
-                query_mask_0,
-                query_mask_1,
-                num_query_heads,
-                NUM_SEGMENTS_PER_SEQ,
-            )
-        else:
-            acc = acc / L[:, None]
-            output_offset = (
-                query_offset_0[:, None] * output_stride_0
-                + query_offset_1[:, None] * output_stride_1
-                + offs_d[None, :]
-            )
-            tl.store(
-                output_ptr + output_offset,
-                acc,
-                mask=dim_mask[None, :] & query_mask_0[:, None] & query_mask_1[:, None],
-            )
-
-    @triton.jit
-    def reduce_segments(
-        output_ptr,  # [num_tokens, num_query_heads, head_size]
-        segm_output_ptr,
-        # [num_tokens, num_query_heads, max_num_segments, head_size]
-        segm_max_ptr,  # [num_tokens, num_query_heads, max_num_segments]
-        segm_expsum_ptr,  # [num_tokens, num_query_heads, max_num_segments]
-        seq_lens_ptr,  # [num_seqs]
-        num_seqs,  # int
-        num_query_heads: tl.constexpr,  # int
-        output_stride_0: tl.int64,  # int
-        output_stride_1: tl.int64,  # int, should be equal to head_size
-        block_table_stride: tl.int64,  # int
-        TILE_SIZE: tl.constexpr,  # int
-        HEAD_SIZE: tl.constexpr,  # int, must be power of 2
-        HEAD_SIZE_PADDED: tl.constexpr,  # int, must be power of 2
-        query_start_len_ptr,  # [num_seqs+1]
-        BLOCK_Q: tl.constexpr,  # int
-        NUM_SEGMENTS_PER_SEQ: tl.constexpr,  # int
-    ):
-        query_token_idx = tl.program_id(0)
-        query_head_idx = tl.program_id(1)
-
-        seq_idx = find_seq_idx(query_start_len_ptr, query_token_idx, num_seqs, BLOCK_Q, False)
-
-        # sequence len for this particular sequence
-        seq_len = tl.load(seq_lens_ptr + seq_idx)
-
-        # number of segments for this particular sequence
-        num_segments = NUM_SEGMENTS_PER_SEQ
-        tiles_per_segment = cdiv_fn(seq_len, num_segments * TILE_SIZE)
-
-        # create masks for subsequent loads
-        act_num_segments = cdiv_fn(seq_len, tiles_per_segment * TILE_SIZE)
-        segm_mask = tl.arange(0, NUM_SEGMENTS_PER_SEQ) < tl.full(
-            [NUM_SEGMENTS_PER_SEQ], act_num_segments, dtype=tl.int32
-        )
-        dim_mask = tl.where(tl.arange(0, HEAD_SIZE_PADDED) < HEAD_SIZE, 1, 0).to(tl.int1)
-
-        # load segment maxima
-        segm_offset = (
-            query_token_idx.to(tl.int64) * (num_query_heads * NUM_SEGMENTS_PER_SEQ)
-            + query_head_idx * NUM_SEGMENTS_PER_SEQ
-            + tl.arange(0, NUM_SEGMENTS_PER_SEQ)
-        )
-        segm_max = tl.load(segm_max_ptr + segm_offset, mask=segm_mask, other=float("-inf"))
-        overall_max = tl.max(segm_max)
-
-        # load and rescale segment exp sums
-        segm_expsum = tl.load(segm_expsum_ptr + segm_offset, mask=segm_mask, other=0.0)
-        segm_expsum = segm_expsum * tl.exp(segm_max - overall_max)
-        overall_expsum = tl.sum(segm_expsum)
-
-        # load, rescale, and add segment attention outputs
+    # ---- Epilogue ---------------------------------------------------------
+    if IS_3D:
+        # Store per-segment partials; finalized by ``reduce_segments``.
         segm_output_offset = (
-            query_token_idx.to(tl.int64)
+            query_offset_0[:, None].to(tl.int64)
             * (num_query_heads * NUM_SEGMENTS_PER_SEQ * HEAD_SIZE_PADDED)
-            + query_head_idx * (NUM_SEGMENTS_PER_SEQ * HEAD_SIZE_PADDED)
-            + tl.arange(0, NUM_SEGMENTS_PER_SEQ)[:, None] * HEAD_SIZE_PADDED
+            + query_offset_1[:, None] * (NUM_SEGMENTS_PER_SEQ * HEAD_SIZE_PADDED)
+            + segm_idx * HEAD_SIZE_PADDED
             + tl.arange(0, HEAD_SIZE_PADDED)[None, :]
         )
-        segm_output = tl.load(
+        tl.store(
             segm_output_ptr + segm_output_offset,
-            mask=segm_mask[:, None] & dim_mask[None, :],
-            other=0.0,
+            acc,
+            mask=dim_mask[None, :] & query_mask_0[:, None] & query_mask_1[:, None],
         )
-        segm_output *= tl.exp(segm_max - overall_max)[:, None]
-        acc_sum = tl.sum(segm_output, axis=0)
-        # safely divide by overall_expsum, returning 0.0 if overall_expsum is 0
-        acc = tl.where(overall_expsum == 0.0, 0.0, acc_sum / overall_expsum)
-
-        # write result
+        store_segm_reduce_scalars(
+            segm_max_ptr,
+            segm_expsum_ptr,
+            query_offset_0,
+            query_offset_1,
+            segm_idx,
+            M,
+            L,
+            query_mask_0,
+            query_mask_1,
+            num_query_heads,
+            NUM_SEGMENTS_PER_SEQ,
+        )
+    else:
+        acc = acc / L[:, None]
         output_offset = (
-            query_token_idx * output_stride_0
-            + query_head_idx * output_stride_1
-            + tl.arange(0, HEAD_SIZE_PADDED)
+            query_offset_0[:, None] * output_stride_0
+            + query_offset_1[:, None] * output_stride_1
+            + offs_d[None, :]
         )
-        tl.store(output_ptr + output_offset, acc, mask=dim_mask)
+        tl.store(
+            output_ptr + output_offset,
+            acc,
+            mask=dim_mask[None, :] & query_mask_0[:, None] & query_mask_1[:, None],
+        )
+
+
+@triton.jit
+def reduce_segments(
+    output_ptr,  # [num_tokens, num_query_heads, head_size]
+    segm_output_ptr,
+    # [num_tokens, num_query_heads, max_num_segments, head_size]
+    segm_max_ptr,  # [num_tokens, num_query_heads, max_num_segments]
+    segm_expsum_ptr,  # [num_tokens, num_query_heads, max_num_segments]
+    seq_lens_ptr,  # [num_seqs]
+    num_seqs,  # int
+    num_query_heads: tl.constexpr,  # int
+    output_stride_0: tl.int64,  # int
+    output_stride_1: tl.int64,  # int, should be equal to head_size
+    block_table_stride: tl.int64,  # int
+    TILE_SIZE: tl.constexpr,  # int
+    HEAD_SIZE: tl.constexpr,  # int, must be power of 2
+    HEAD_SIZE_PADDED: tl.constexpr,  # int, must be power of 2
+    query_start_len_ptr,  # [num_seqs+1]
+    BLOCK_Q: tl.constexpr,  # int
+    NUM_SEGMENTS_PER_SEQ: tl.constexpr,  # int
+):
+    query_token_idx = tl.program_id(0)
+    query_head_idx = tl.program_id(1)
+
+    seq_idx = find_seq_idx(query_start_len_ptr, query_token_idx, num_seqs, BLOCK_Q, False)
+
+    # sequence len for this particular sequence
+    seq_len = tl.load(seq_lens_ptr + seq_idx)
+
+    # number of segments for this particular sequence
+    num_segments = NUM_SEGMENTS_PER_SEQ
+    tiles_per_segment = cdiv_fn(seq_len, num_segments * TILE_SIZE)
+
+    # create masks for subsequent loads
+    act_num_segments = cdiv_fn(seq_len, tiles_per_segment * TILE_SIZE)
+    segm_mask = tl.arange(0, NUM_SEGMENTS_PER_SEQ) < tl.full(
+        [NUM_SEGMENTS_PER_SEQ], act_num_segments, dtype=tl.int32
+    )
+    dim_mask = tl.where(tl.arange(0, HEAD_SIZE_PADDED) < HEAD_SIZE, 1, 0).to(tl.int1)
+
+    # load segment maxima
+    segm_offset = (
+        query_token_idx.to(tl.int64) * (num_query_heads * NUM_SEGMENTS_PER_SEQ)
+        + query_head_idx * NUM_SEGMENTS_PER_SEQ
+        + tl.arange(0, NUM_SEGMENTS_PER_SEQ)
+    )
+    segm_max = tl.load(segm_max_ptr + segm_offset, mask=segm_mask, other=float("-inf"))
+    overall_max = tl.max(segm_max)
+
+    # load and rescale segment exp sums
+    segm_expsum = tl.load(segm_expsum_ptr + segm_offset, mask=segm_mask, other=0.0)
+    segm_expsum = segm_expsum * tl.exp(segm_max - overall_max)
+    overall_expsum = tl.sum(segm_expsum)
+
+    # load, rescale, and add segment attention outputs
+    segm_output_offset = (
+        query_token_idx.to(tl.int64) * (num_query_heads * NUM_SEGMENTS_PER_SEQ * HEAD_SIZE_PADDED)
+        + query_head_idx * (NUM_SEGMENTS_PER_SEQ * HEAD_SIZE_PADDED)
+        + tl.arange(0, NUM_SEGMENTS_PER_SEQ)[:, None] * HEAD_SIZE_PADDED
+        + tl.arange(0, HEAD_SIZE_PADDED)[None, :]
+    )
+    segm_output = tl.load(
+        segm_output_ptr + segm_output_offset,
+        mask=segm_mask[:, None] & dim_mask[None, :],
+        other=0.0,
+    )
+    segm_output *= tl.exp(segm_max - overall_max)[:, None]
+    acc_sum = tl.sum(segm_output, axis=0)
+    # safely divide by overall_expsum, returning 0.0 if overall_expsum is 0
+    acc = tl.where(overall_expsum == 0.0, 0.0, acc_sum / overall_expsum)
+
+    # write result
+    output_offset = (
+        query_token_idx * output_stride_0
+        + query_head_idx * output_stride_1
+        + tl.arange(0, HEAD_SIZE_PADDED)
+    )
+    tl.store(output_ptr + output_offset, acc, mask=dim_mask)
 
 
 def _get_tile_size(head_size: int, sliding_window: int, is_prefill: bool) -> int:
@@ -468,9 +457,6 @@ def unified_attention(
         sinks: Sink tokens [num_heads]
         mm_prefix_range: Multimodal prefix range
     """
-    if not TRITON_AVAILABLE:
-        raise RuntimeError("Triton is not available")
-
     # Resolve causal: bool or per-seq tensor
     use_per_seq_causal = isinstance(causal, torch.Tensor)
     use_causal = bool(causal) if not use_per_seq_causal else True

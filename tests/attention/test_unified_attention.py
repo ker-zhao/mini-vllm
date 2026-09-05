@@ -6,16 +6,9 @@ import torch
 from minillm.attention.paged_attention import paged_attention_naive
 from minillm.attention.paged_attention_unified import paged_attention_triton_unified
 
-try:
-    import triton  # noqa: F401
-
-    TRITON_AVAILABLE = True
-except ImportError:
-    TRITON_AVAILABLE = False
-
 pytestmark = pytest.mark.skipif(
-    not TRITON_AVAILABLE or not torch.cuda.is_available(),
-    reason="Triton or CUDA not available",
+    not torch.cuda.is_available(),
+    reason="CUDA not available",
 )
 
 
@@ -350,7 +343,7 @@ def test_unified_attention_gqa():
 
 
 if __name__ == "__main__":
-    if TRITON_AVAILABLE and torch.cuda.is_available():
+    if torch.cuda.is_available():
         print("Running unified attention tests...")
         test_unified_attention_decode()
         test_unified_attention_prefill()
@@ -358,4 +351,4 @@ if __name__ == "__main__":
         test_unified_attention_gqa()
         print("\n✓ All tests passed!")
     else:
-        print("Triton or CUDA not available, skipping tests")
+        print("CUDA not available, skipping tests")

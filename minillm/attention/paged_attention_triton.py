@@ -1,216 +1,205 @@
 """Triton kernel implementation of paged attention."""
 
 import torch
-
-try:
-    import triton
-    import triton.language as tl
-
-    TRITON_AVAILABLE = True
-except ImportError:
-    TRITON_AVAILABLE = False
-    triton = None
-    tl = None
-
+import triton
+import triton.language as tl
 
 # ============================================================================
 # KV Cache 写入 Kernel
 # ============================================================================
 
-if TRITON_AVAILABLE:
 
-    @triton.jit
-    def _write_kv_kernel(
-        key_ptr,  # [num_tokens, num_kv_heads, head_dim]
-        value_ptr,  # [num_tokens, num_kv_heads, head_dim]
-        key_cache_ptr,  # [num_blocks, block_size, num_kv_heads, head_dim]
-        value_cache_ptr,  # [num_blocks, block_size, num_kv_heads, head_dim]
-        slot_mapping_ptr,  # [num_tokens]
-        num_tokens: tl.constexpr,
-        num_kv_heads: tl.constexpr,
-        head_dim: tl.constexpr,
-        block_size: tl.constexpr,
-        stride_key_token,
-        stride_key_head,
-        stride_value_token,
-        stride_value_head,
-        stride_cache_block,
-        stride_cache_slot,
-        stride_cache_head,
-    ):
-        """
-        将新计算的 K, V 写入 paged KV cache.
+@triton.jit
+def _write_kv_kernel(
+    key_ptr,  # [num_tokens, num_kv_heads, head_dim]
+    value_ptr,  # [num_tokens, num_kv_heads, head_dim]
+    key_cache_ptr,  # [num_blocks, block_size, num_kv_heads, head_dim]
+    value_cache_ptr,  # [num_blocks, block_size, num_kv_heads, head_dim]
+    slot_mapping_ptr,  # [num_tokens]
+    num_tokens: tl.constexpr,
+    num_kv_heads: tl.constexpr,
+    head_dim: tl.constexpr,
+    block_size: tl.constexpr,
+    stride_key_token,
+    stride_key_head,
+    stride_value_token,
+    stride_value_head,
+    stride_cache_block,
+    stride_cache_slot,
+    stride_cache_head,
+):
+    """
+    将新计算的 K, V 写入 paged KV cache.
 
-        Grid: (num_tokens, num_kv_heads)
-        """
-        token_idx = tl.program_id(0)
-        head_idx = tl.program_id(1)
+    Grid: (num_tokens, num_kv_heads)
+    """
+    token_idx = tl.program_id(0)
+    head_idx = tl.program_id(1)
 
-        if token_idx >= num_tokens or head_idx >= num_kv_heads:
-            return
+    if token_idx >= num_tokens or head_idx >= num_kv_heads:
+        return
 
-        # 读取 slot_mapping
-        slot_id = tl.load(slot_mapping_ptr + token_idx)
-        physical_block_id = slot_id // block_size
-        offset_in_block = slot_id % block_size
+    # 读取 slot_mapping
+    slot_id = tl.load(slot_mapping_ptr + token_idx)
+    physical_block_id = slot_id // block_size
+    offset_in_block = slot_id % block_size
 
-        # 读取 key 和 value
-        offs_d = tl.arange(0, head_dim)
-        key_offs = token_idx * stride_key_token + head_idx * stride_key_head + offs_d
-        value_offs = token_idx * stride_value_token + head_idx * stride_value_head + offs_d
+    # 读取 key 和 value
+    offs_d = tl.arange(0, head_dim)
+    key_offs = token_idx * stride_key_token + head_idx * stride_key_head + offs_d
+    value_offs = token_idx * stride_value_token + head_idx * stride_value_head + offs_d
 
-        key_data = tl.load(key_ptr + key_offs, mask=offs_d < head_dim, other=0.0)
-        value_data = tl.load(value_ptr + value_offs, mask=offs_d < head_dim, other=0.0)
+    key_data = tl.load(key_ptr + key_offs, mask=offs_d < head_dim, other=0.0)
+    value_data = tl.load(value_ptr + value_offs, mask=offs_d < head_dim, other=0.0)
 
-        # 写入 cache
-        cache_offs = (
-            physical_block_id * stride_cache_block
-            + offset_in_block * stride_cache_slot
-            + head_idx * stride_cache_head
-            + offs_d
-        )
+    # 写入 cache
+    cache_offs = (
+        physical_block_id * stride_cache_block
+        + offset_in_block * stride_cache_slot
+        + head_idx * stride_cache_head
+        + offs_d
+    )
 
-        tl.store(key_cache_ptr + cache_offs, key_data, mask=offs_d < head_dim)
-        tl.store(value_cache_ptr + cache_offs, value_data, mask=offs_d < head_dim)
+    tl.store(key_cache_ptr + cache_offs, key_data, mask=offs_d < head_dim)
+    tl.store(value_cache_ptr + cache_offs, value_data, mask=offs_d < head_dim)
 
 
 # ============================================================================
 # Paged Attention Decode Kernel (单个 token 的 attention)
 # ============================================================================
 
-if TRITON_AVAILABLE:
 
-    @triton.jit
-    def _paged_attention_decode_kernel(
-        query_ptr,  # [num_tokens, num_heads, head_dim]
-        key_cache_ptr,  # [num_blocks, block_size, num_kv_heads, head_dim]
-        value_cache_ptr,  # [num_blocks, block_size, num_kv_heads, head_dim]
-        output_ptr,  # [num_tokens, num_heads, head_dim]
-        block_tables_ptr,  # [batch_size, max_num_blocks]
-        context_lens_ptr,  # [batch_size]
-        scale,
-        stride_q_token,
-        stride_q_head,
-        stride_cache_block,
-        stride_cache_slot,
-        stride_cache_head,
-        stride_o_token,
-        stride_o_head,
-        stride_bt_batch,
-        stride_bt_block,
-        num_heads: tl.constexpr,
-        num_kv_heads: tl.constexpr,
-        head_dim: tl.constexpr,
-        block_size: tl.constexpr,
-        block_n: tl.constexpr,  # 每次处理的 KV tokens 数量
-        max_num_blocks: tl.constexpr,
-    ):
-        """
-        Paged Attention Decode Kernel (针对单个 query token).
+@triton.jit
+def _paged_attention_decode_kernel(
+    query_ptr,  # [num_tokens, num_heads, head_dim]
+    key_cache_ptr,  # [num_blocks, block_size, num_kv_heads, head_dim]
+    value_cache_ptr,  # [num_blocks, block_size, num_kv_heads, head_dim]
+    output_ptr,  # [num_tokens, num_heads, head_dim]
+    block_tables_ptr,  # [batch_size, max_num_blocks]
+    context_lens_ptr,  # [batch_size]
+    scale,
+    stride_q_token,
+    stride_q_head,
+    stride_cache_block,
+    stride_cache_slot,
+    stride_cache_head,
+    stride_o_token,
+    stride_o_head,
+    stride_bt_batch,
+    stride_bt_block,
+    num_heads: tl.constexpr,
+    num_kv_heads: tl.constexpr,
+    head_dim: tl.constexpr,
+    block_size: tl.constexpr,
+    block_n: tl.constexpr,  # 每次处理的 KV tokens 数量
+    max_num_blocks: tl.constexpr,
+):
+    """
+    Paged Attention Decode Kernel (针对单个 query token).
 
-        使用 online softmax 算法逐 block 计算 attention.
+    使用 online softmax 算法逐 block 计算 attention.
 
-        Grid: (batch_size, num_heads)
-        """
-        batch_idx = tl.program_id(0)
-        head_idx = tl.program_id(1)
+    Grid: (batch_size, num_heads)
+    """
+    batch_idx = tl.program_id(0)
+    head_idx = tl.program_id(1)
 
-        # 计算 KV head index (for GQA)
-        num_kv_groups = num_heads // num_kv_heads
-        kv_head_idx = head_idx // num_kv_groups
+    # 计算 KV head index (for GQA)
+    num_kv_groups = num_heads // num_kv_heads
+    kv_head_idx = head_idx // num_kv_groups
 
-        # 读取 context length (加1因为我们刚写入了新token)
-        context_len = tl.load(context_lens_ptr + batch_idx) + 1
+    # 读取 context length (加1因为我们刚写入了新token)
+    context_len = tl.load(context_lens_ptr + batch_idx) + 1
 
-        # token_idx = batch_idx (decode 时每个 batch 只有 1 个 token)
-        token_idx = batch_idx
+    # token_idx = batch_idx (decode 时每个 batch 只有 1 个 token)
+    token_idx = batch_idx
 
-        # 读取 query
-        offs_d = tl.arange(0, head_dim)
-        q_offs = token_idx * stride_q_token + head_idx * stride_q_head + offs_d
-        q = tl.load(query_ptr + q_offs, mask=offs_d < head_dim, other=0.0)
+    # 读取 query
+    offs_d = tl.arange(0, head_dim)
+    q_offs = token_idx * stride_q_token + head_idx * stride_q_head + offs_d
+    q = tl.load(query_ptr + q_offs, mask=offs_d < head_dim, other=0.0)
 
-        # Online softmax 初始化
-        m_i = float("-inf")  # max score
-        l_i = 0.0  # sum of exp(score - max)
-        acc = tl.zeros([head_dim], dtype=tl.float32)  # accumulated output
+    # Online softmax 初始化
+    m_i = float("-inf")  # max score
+    l_i = 0.0  # sum of exp(score - max)
+    acc = tl.zeros([head_dim], dtype=tl.float32)  # accumulated output
 
-        # 遍历所有可能的 blocks (使用静态上限)
-        for block_idx in range(max_num_blocks):
-            # 读取 physical block id
-            block_table_offs = batch_idx * stride_bt_batch + block_idx * stride_bt_block
-            physical_block_id = tl.load(block_tables_ptr + block_table_offs)
+    # 遍历所有可能的 blocks (使用静态上限)
+    for block_idx in range(max_num_blocks):
+        # 读取 physical block id
+        block_table_offs = batch_idx * stride_bt_batch + block_idx * stride_bt_block
+        physical_block_id = tl.load(block_tables_ptr + block_table_offs)
 
-            # 检查是否是有效的 block
-            block_valid = physical_block_id >= 0
+        # 检查是否是有效的 block
+        block_valid = physical_block_id >= 0
 
-            # 当前 block 的有效 token 数
-            block_start = block_idx * block_size
-            block_end = tl.minimum(block_start + block_size, context_len)
-            block_has_tokens = block_start < context_len
+        # 当前 block 的有效 token 数
+        block_start = block_idx * block_size
+        block_end = tl.minimum(block_start + block_size, context_len)
+        block_has_tokens = block_start < context_len
 
-            # 只处理有效且有tokens的blocks
-            should_process = block_valid & block_has_tokens
+        # 只处理有效且有tokens的blocks
+        should_process = block_valid & block_has_tokens
 
-            # 遍历 block 中的所有 tokens (按 block_n 分块)
-            for n_start in range(0, block_size, block_n):
-                offs_n = n_start + tl.arange(0, block_n)
+        # 遍历 block 中的所有 tokens (按 block_n 分块)
+        for n_start in range(0, block_size, block_n):
+            offs_n = n_start + tl.arange(0, block_n)
 
-                # 计算全局 token position
-                token_positions = block_start + offs_n
-                mask = (token_positions < block_end) & should_process
+            # 计算全局 token position
+            token_positions = block_start + offs_n
+            mask = (token_positions < block_end) & should_process
 
-                # 读取 K: [BLOCK_N, head_dim]
-                k_offs = (
-                    physical_block_id * stride_cache_block
-                    + offs_n[:, None] * stride_cache_slot
-                    + kv_head_idx * stride_cache_head
-                    + offs_d[None, :]
-                )
-                k = tl.load(
-                    key_cache_ptr + k_offs,
-                    mask=mask[:, None] & (offs_d[None, :] < head_dim),
-                    other=0.0,
-                )
+            # 读取 K: [BLOCK_N, head_dim]
+            k_offs = (
+                physical_block_id * stride_cache_block
+                + offs_n[:, None] * stride_cache_slot
+                + kv_head_idx * stride_cache_head
+                + offs_d[None, :]
+            )
+            k = tl.load(
+                key_cache_ptr + k_offs,
+                mask=mask[:, None] & (offs_d[None, :] < head_dim),
+                other=0.0,
+            )
 
-                # 计算 attention scores: Q @ K^T
-                # q: [head_dim], k: [BLOCK_N, head_dim]
-                qk = tl.sum(q[None, :] * k, axis=1) * scale  # [BLOCK_N]
-                qk = tl.where(mask, qk, float("-inf"))
+            # 计算 attention scores: Q @ K^T
+            # q: [head_dim], k: [BLOCK_N, head_dim]
+            qk = tl.sum(q[None, :] * k, axis=1) * scale  # [BLOCK_N]
+            qk = tl.where(mask, qk, float("-inf"))
 
-                # Online softmax 更新 (参考 vLLM 实现)
-                n_e_max = tl.maximum(tl.max(qk, 0), m_i)
-                re_scale = tl.exp(m_i - n_e_max)
-                p = tl.exp(qk - n_e_max)
+            # Online softmax 更新 (参考 vLLM 实现)
+            n_e_max = tl.maximum(tl.max(qk, 0), m_i)
+            re_scale = tl.exp(m_i - n_e_max)
+            p = tl.exp(qk - n_e_max)
 
-                # 读取 V: [BLOCK_N, head_dim]
-                v_offs = (
-                    physical_block_id * stride_cache_block
-                    + offs_n[:, None] * stride_cache_slot
-                    + kv_head_idx * stride_cache_head
-                    + offs_d[None, :]
-                )
-                v = tl.load(
-                    value_cache_ptr + v_offs,
-                    mask=mask[:, None] & (offs_d[None, :] < head_dim),
-                    other=0.0,
-                )
+            # 读取 V: [BLOCK_N, head_dim]
+            v_offs = (
+                physical_block_id * stride_cache_block
+                + offs_n[:, None] * stride_cache_slot
+                + kv_head_idx * stride_cache_head
+                + offs_d[None, :]
+            )
+            v = tl.load(
+                value_cache_ptr + v_offs,
+                mask=mask[:, None] & (offs_d[None, :] < head_dim),
+                other=0.0,
+            )
 
-                # 更新累积输出 (先缩放旧的，再加新的)
-                acc = acc * re_scale + tl.sum(p[:, None] * v, axis=0)
+            # 更新累积输出 (先缩放旧的，再加新的)
+            acc = acc * re_scale + tl.sum(p[:, None] * v, axis=0)
 
-                # 更新累积和
-                l_i = l_i * re_scale + tl.sum(p, 0)
+            # 更新累积和
+            l_i = l_i * re_scale + tl.sum(p, 0)
 
-                # 更新 max
-                m_i = n_e_max
+            # 更新 max
+            m_i = n_e_max
 
-        # 最终归一化
-        acc = acc / l_i
+    # 最终归一化
+    acc = acc / l_i
 
-        # 写入输出
-        o_offs = token_idx * stride_o_token + head_idx * stride_o_head + offs_d
-        tl.store(output_ptr + o_offs, acc, mask=offs_d < head_dim)
+    # 写入输出
+    o_offs = token_idx * stride_o_token + head_idx * stride_o_head + offs_d
+    tl.store(output_ptr + o_offs, acc, mask=offs_d < head_dim)
 
 
 # ============================================================================
@@ -237,9 +226,6 @@ def write_kv_to_cache_triton(
         slot_mapping: [num_tokens]
         block_size: int
     """
-    if not TRITON_AVAILABLE:
-        raise RuntimeError("Triton is not available")
-
     num_tokens, num_kv_heads, head_dim = key.shape
 
     # Launch kernel
@@ -299,9 +285,6 @@ def paged_attention_triton(
     Returns:
         output: [num_tokens, num_heads, head_dim]
     """
-    if not TRITON_AVAILABLE:
-        raise RuntimeError("Triton is not available")
-
     num_tokens, num_heads, head_dim = query.shape
     num_kv_heads = key.shape[1]
     batch_size = block_tables.shape[0]

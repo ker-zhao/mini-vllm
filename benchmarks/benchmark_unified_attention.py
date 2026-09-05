@@ -7,13 +7,6 @@ import torch
 from minillm.attention.paged_attention import paged_attention_naive
 from minillm.attention.paged_attention_unified import paged_attention_triton_unified
 
-try:
-    import triton  # noqa: F401
-
-    TRITON_AVAILABLE = True
-except ImportError:
-    TRITON_AVAILABLE = False
-
 
 def benchmark_attention(
     impl_name: str,
@@ -116,8 +109,8 @@ def benchmark_attention(
 
 def main():
     """Run performance benchmarks."""
-    if not TRITON_AVAILABLE or not torch.cuda.is_available():
-        print("Triton or CUDA not available, skipping benchmarks")
+    if not torch.cuda.is_available():
+        print("CUDA not available, skipping benchmarks")
         return
 
     print("=" * 80)

@@ -4,19 +4,14 @@ import pytest
 import torch
 
 from minillm.attention.paged_attention import paged_attention_naive
-
-try:
-    from minillm.attention.paged_attention_triton import (
-        TRITON_AVAILABLE,
-        paged_attention_triton,
-        write_kv_to_cache_triton,
-    )
-except ImportError:
-    TRITON_AVAILABLE = False
+from minillm.attention.paged_attention_triton import (
+    paged_attention_triton,
+    write_kv_to_cache_triton,
+)
 
 pytestmark = pytest.mark.skipif(
-    not TRITON_AVAILABLE or not torch.cuda.is_available(),
-    reason="Triton not available or CUDA not available",
+    not torch.cuda.is_available(),
+    reason="CUDA not available",
 )
 
 
