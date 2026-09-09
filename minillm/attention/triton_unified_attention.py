@@ -4,6 +4,8 @@
 
 Adapted from vLLM for miniLLM project.
 Simplified version without FP8 quantization, tensor descriptors, and other advanced features.
+
+注意：unified版本暂时不准备维护优化了，先放在这里，主要使用分离的triton版本，这里的unified版本请先不要使用。
 """
 
 from typing import Any
