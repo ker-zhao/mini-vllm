@@ -20,6 +20,7 @@ class TestBlockManager:
             head_dim=128,
             dtype=torch.float16,
             device="cpu",  # 使用 CPU 进行测试
+            shuffle_blocks=False,  # 测试中禁用打散，保持确定性
         )
 
     def test_init(self, block_manager):
@@ -220,6 +221,7 @@ class TestBlockManager:
             head_dim=64,
             dtype=torch.float32,
             device="cpu",
+            shuffle_blocks=False,
         )
         assert manager.key_cache.dtype == torch.float32
 
@@ -232,6 +234,7 @@ class TestBlockManager:
             head_dim=64,
             dtype=torch.bfloat16,
             device="cpu",
+            shuffle_blocks=False,
         )
         assert manager.key_cache.dtype == torch.bfloat16
 
@@ -246,6 +249,7 @@ class TestBlockManager:
             head_dim=64,
             dtype=torch.float16,
             device="cuda",
+            shuffle_blocks=False,
         )
 
         assert manager.key_cache.device.type == "cuda"
@@ -261,6 +265,66 @@ class TestBlockManager:
         # 尝试分配应该失败
         with pytest.raises(ValueError):
             block_manager.allocate(1)
+
+    def test_shuffle_blocks(self):
+        """测试块打散功能."""
+        # 创建启用打散的 BlockManager，使用固定种子确保可重复性
+        manager = BlockManager(
+            block_size=16,
+            num_blocks=10,
+            num_layers=2,
+            num_kv_heads=4,
+            head_dim=64,
+            dtype=torch.float16,
+            device="cpu",
+            shuffle_blocks=True,
+            shuffle_seed=42,
+        )
+
+        # 分配块应该是打散的，不是连续的 [0, 1, 2, ...]
+        allocated = manager.allocate(10)
+        assert len(allocated) == 10
+        assert set(allocated) == set(range(10))  # 所有块都存在
+        assert allocated != list(range(10))  # 但顺序不是连续的
+
+        # 使用相同种子应该得到相同的顺序
+        manager2 = BlockManager(
+            block_size=16,
+            num_blocks=10,
+            num_layers=2,
+            num_kv_heads=4,
+            head_dim=64,
+            dtype=torch.float16,
+            device="cpu",
+            shuffle_blocks=True,
+            shuffle_seed=42,
+        )
+        allocated2 = manager2.allocate(10)
+        assert allocated == allocated2  # 相同种子，相同顺序
+
+    def test_shuffle_blocks_clear(self):
+        """测试清空后重新打散."""
+        manager = BlockManager(
+            block_size=16,
+            num_blocks=10,
+            num_layers=2,
+            num_kv_heads=4,
+            head_dim=64,
+            dtype=torch.float16,
+            device="cpu",
+            shuffle_blocks=True,
+            shuffle_seed=42,
+        )
+
+        # 第一次分配
+        allocated1 = manager.allocate(5)
+
+        # 清空
+        manager.clear()
+
+        # 第二次分配应该得到相同的打散顺序（因为使用相同种子）
+        allocated2 = manager.allocate(5)
+        assert allocated1 == allocated2
 
 
 if __name__ == "__main__":
