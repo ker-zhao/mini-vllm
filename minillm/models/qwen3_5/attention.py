@@ -87,7 +87,7 @@ class Qwen3_5Attention(nn.Module):
         kv_cache: tuple[torch.Tensor, torch.Tensor] | None = None,
         block_tables: torch.Tensor | None = None,
         context_lens: torch.Tensor | None = None,
-        slot_mapping: torch.Tensor | None = None,
+        cu_seqlens: torch.Tensor | None = None,
         key_cache: torch.Tensor | None = None,
         value_cache: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, tuple[torch.Tensor, torch.Tensor] | None]:
@@ -99,7 +99,7 @@ class Qwen3_5Attention(nn.Module):
             kv_cache: 之前的 (key_cache, value_cache) 或 None (传统方式)
             block_tables: [batch_size, max_num_blocks] (paged attention)
             context_lens: [batch_size] (paged attention)
-            slot_mapping: [num_tokens] (paged attention)
+            cu_seqlens: [batch_size + 1] (paged attention)
             key_cache: [num_blocks, block_size, num_kv_heads, head_dim] (paged attention)
             value_cache: [num_blocks, block_size, num_kv_heads, head_dim] (paged attention)
 
@@ -112,7 +112,7 @@ class Qwen3_5Attention(nn.Module):
         use_paged_attention = (
             block_tables is not None
             and context_lens is not None
-            and slot_mapping is not None
+            and cu_seqlens is not None
             and key_cache is not None
             and value_cache is not None
         )
@@ -123,7 +123,7 @@ class Qwen3_5Attention(nn.Module):
                 position_embeddings,
                 block_tables,
                 context_lens,
-                slot_mapping,
+                cu_seqlens,
                 key_cache,
                 value_cache,
             )
@@ -217,7 +217,7 @@ class Qwen3_5Attention(nn.Module):
         position_embeddings: tuple[torch.Tensor, torch.Tensor],
         block_tables: torch.Tensor,
         context_lens: torch.Tensor,
-        slot_mapping: torch.Tensor,
+        cu_seqlens: torch.Tensor,
         key_cache: torch.Tensor,
         value_cache: torch.Tensor,
     ) -> tuple[torch.Tensor, tuple[torch.Tensor, torch.Tensor] | None]:
@@ -280,7 +280,7 @@ class Qwen3_5Attention(nn.Module):
             value_cache=layer_value_cache,
             block_tables=block_tables,
             context_lens=context_lens,
-            slot_mapping=slot_mapping,
+            cu_seqlens=cu_seqlens,
             block_size=layer_key_cache.shape[1],  # block_size
             scale=self.scaling,
             num_kv_groups=self.num_key_value_groups,

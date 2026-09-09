@@ -10,16 +10,48 @@ import triton.language as tl
 
 
 @triton.jit
+def _binary_search_sequence(
+    cu_seqlens_ptr, token_idx: tl.int32, batch_size: tl.constexpr
+) -> tl.int32:
+    """
+    在 cu_seqlens 中二分查找 token_idx 属于哪个序列。
+
+    返回 seq_idx，满足：cu_seqlens[seq_idx] <= token_idx < cu_seqlens[seq_idx+1]
+
+    Args:
+        cu_seqlens_ptr: 指向 cu_seqlens 数组的指针，shape [batch_size + 1]
+        token_idx: 要查找的 token 索引
+        batch_size: batch 大小
+
+    Returns:
+        seq_idx: token_idx 所属的序列索引
+    """
+    # 使用线性查找而不是二分查找（更适合 Triton）
+    # 对于小的 batch_size，线性查找的性能开销可以接受
+    seq_idx = 0
+    for i in range(batch_size):
+        seq_start = tl.load(cu_seqlens_ptr + i)
+        seq_end = tl.load(cu_seqlens_ptr + i + 1)
+        if token_idx >= seq_start and token_idx < seq_end:
+            seq_idx = i
+
+    return seq_idx
+
+
+@triton.jit
 def _write_kv_kernel(
     key_ptr,  # [num_tokens, num_kv_heads, head_dim]
     value_ptr,  # [num_tokens, num_kv_heads, head_dim]
     key_cache_ptr,  # [num_blocks, block_size, num_kv_heads, head_dim]
     value_cache_ptr,  # [num_blocks, block_size, num_kv_heads, head_dim]
-    slot_mapping_ptr,  # [num_tokens]
+    cu_seqlens_ptr,  # [batch_size + 1]
+    context_lens_ptr,  # [batch_size]
+    block_tables_ptr,  # [batch_size, max_num_blocks]
     num_tokens: tl.constexpr,
     num_kv_heads: tl.constexpr,
     head_dim: tl.constexpr,
     block_size: tl.constexpr,
+    batch_size: tl.constexpr,
     stride_key_token,
     stride_key_head,
     stride_value_token,
@@ -27,9 +59,13 @@ def _write_kv_kernel(
     stride_cache_block,
     stride_cache_slot,
     stride_cache_head,
+    stride_bt_batch,
+    stride_bt_block,
 ):
     """
     将新计算的 K, V 写入 paged KV cache.
+
+    使用 cu_seqlens 和 context_lens 来确定写入位置，不再依赖 slot_mapping。
 
     Grid: (num_tokens, num_kv_heads)
     """
@@ -39,12 +75,28 @@ def _write_kv_kernel(
     if token_idx >= num_tokens or head_idx >= num_kv_heads:
         return
 
-    # 读取 slot_mapping
-    slot_id = tl.load(slot_mapping_ptr + token_idx)
-    physical_block_id = slot_id // block_size
-    offset_in_block = slot_id % block_size
+    # 1. 二分查找：找到 token_idx 属于哪个序列
+    seq_idx = _binary_search_sequence(cu_seqlens_ptr, token_idx, batch_size)
 
-    # 读取 key 和 value
+    # 2. 计算 token 在该序列内的偏移
+    seq_start = tl.load(cu_seqlens_ptr + seq_idx)
+    token_offset_in_seq = token_idx - seq_start
+
+    # 3. 读取该序列的 context_len（写入前的长度）
+    context_len = tl.load(context_lens_ptr + seq_idx)
+
+    # 4. 计算写入位置（在完整序列中的位置）
+    position_in_seq = context_len + token_offset_in_seq
+
+    # 5. 根据 position 找到逻辑 block 索引和 offset
+    logical_block_idx = position_in_seq // block_size
+    offset_in_block = position_in_seq % block_size
+
+    # 6. 读取物理 block id
+    block_table_offs = seq_idx * stride_bt_batch + logical_block_idx * stride_bt_block
+    physical_block_id = tl.load(block_tables_ptr + block_table_offs)
+
+    # 7. 读取 key 和 value
     offs_d = tl.arange(0, head_dim)
     key_offs = token_idx * stride_key_token + head_idx * stride_key_head + offs_d
     value_offs = token_idx * stride_value_token + head_idx * stride_value_head + offs_d
@@ -52,7 +104,7 @@ def _write_kv_kernel(
     key_data = tl.load(key_ptr + key_offs, mask=offs_d < head_dim, other=0.0)
     value_data = tl.load(value_ptr + value_offs, mask=offs_d < head_dim, other=0.0)
 
-    # 写入 cache
+    # 8. 写入 cache
     cache_offs = (
         physical_block_id * stride_cache_block
         + offset_in_block * stride_cache_slot
@@ -108,8 +160,8 @@ def _paged_attention_decode_kernel(
     num_kv_groups = num_heads // num_kv_heads
     kv_head_idx = head_idx // num_kv_groups
 
-    # 读取 context length (加1因为我们刚写入了新token)
-    context_len = tl.load(context_lens_ptr + batch_idx) + 1
+    # 读取 context length（包括刚写入的新 token）
+    context_len = tl.load(context_lens_ptr + batch_idx)
 
     # token_idx = batch_idx (decode 时每个 batch 只有 1 个 token)
     token_idx = batch_idx
@@ -212,21 +264,41 @@ def write_kv_to_cache_triton(
     value: torch.Tensor,
     key_cache: torch.Tensor,
     value_cache: torch.Tensor,
-    slot_mapping: torch.Tensor,
+    block_tables: torch.Tensor,
+    context_lens: torch.Tensor,
+    cu_seqlens: torch.Tensor,
     block_size: int,
 ) -> None:
     """
     Triton kernel 版本的 KV cache 写入.
 
+    使用 cu_seqlens 和 context_lens 来确定每个 token 的写入位置。
+
     Args:
-        key: [num_tokens, num_kv_heads, head_dim]
-        value: [num_tokens, num_kv_heads, head_dim]
-        key_cache: [num_blocks, block_size, num_kv_heads, head_dim]
-        value_cache: [num_blocks, block_size, num_kv_heads, head_dim]
-        slot_mapping: [num_tokens]
-        block_size: int
+        key: 新计算的 key tensor, shape [num_tokens, num_kv_heads, head_dim]
+        value: 新计算的 value tensor, shape [num_tokens, num_kv_heads, head_dim]
+        key_cache: 物理 key cache, shape [num_blocks, block_size, num_kv_heads, head_dim]
+        value_cache: 物理 value cache, shape [num_blocks, block_size, num_kv_heads, head_dim]
+        block_tables: Block 映射表, shape [batch_size, max_num_blocks]
+        context_lens: 每个序列的上下文长度（写入前）, shape [batch_size]
+        cu_seqlens: 累积序列长度, shape [batch_size + 1]
+        block_size: 每个 block 的 token 数
+
+    Example:
+        >>> # 2 个序列，第一个序列 3 个 token，第二个序列 2 个 token
+        >>> cu_seqlens = torch.tensor([0, 3, 5], dtype=torch.int32)
+        >>> context_lens = torch.tensor([10, 15], dtype=torch.int32)  # 之前已有 10 和 15 个 tokens
+        >>> # token 0,1,2 属于序列 0，写入位置为 10,11,12
+        >>> # token 3,4 属于序列 1，写入位置为 15,16
     """
     num_tokens, num_kv_heads, head_dim = key.shape
+    batch_size = block_tables.shape[0]
+
+    # Ensure cu_seqlens is int32
+    if cu_seqlens.dtype != torch.int32:
+        cu_seqlens = cu_seqlens.to(torch.int32)
+    if context_lens.dtype != torch.int32:
+        context_lens = context_lens.to(torch.int32)
 
     # Launch kernel
     grid = (num_tokens, num_kv_heads)
@@ -236,11 +308,14 @@ def write_kv_to_cache_triton(
         value,
         key_cache,
         value_cache,
-        slot_mapping,
+        cu_seqlens,
+        context_lens,
+        block_tables,
         num_tokens=num_tokens,
         num_kv_heads=num_kv_heads,
         head_dim=head_dim,
         block_size=block_size,
+        batch_size=batch_size,
         stride_key_token=key.stride(0),
         stride_key_head=key.stride(1),
         stride_value_token=value.stride(0),
@@ -248,7 +323,76 @@ def write_kv_to_cache_triton(
         stride_cache_block=key_cache.stride(0),
         stride_cache_slot=key_cache.stride(1),
         stride_cache_head=key_cache.stride(2),
+        stride_bt_batch=block_tables.stride(0),
+        stride_bt_block=block_tables.stride(1),
     )
+
+
+def paged_attention_decode_triton(
+    query: torch.Tensor,
+    key_cache: torch.Tensor,
+    value_cache: torch.Tensor,
+    block_tables: torch.Tensor,
+    context_lens: torch.Tensor,
+    block_size: int,
+    scale: float,
+) -> torch.Tensor:
+    """
+    Decode 阶段的 paged attention（每个序列只有 1 个 query token）。
+
+    这是一个独立的 host 端函数，专门处理 decode 场景，直接调用 _paged_attention_decode_kernel。
+
+    注意：context_lens 应该是写入新 KV 后的长度（包括当前 token）。
+
+    Args:
+        query: Query tensor, shape [batch_size, num_heads, head_dim]
+        key_cache: 物理 key cache, shape [num_blocks, block_size, num_kv_heads, head_dim]
+        value_cache: 物理 value cache, shape [num_blocks, block_size, num_kv_heads, head_dim]
+        block_tables: Block 映射表, shape [batch_size, max_num_blocks]
+        context_lens: 每个序列的上下文长度（包括当前 token）, shape [batch_size]
+        block_size: 每个 block 的 token 数
+        scale: Attention scale factor (通常是 1/sqrt(head_dim))
+
+    Returns:
+        Attention output, shape [batch_size, num_heads, head_dim]
+    """
+    batch_size, num_heads, head_dim = query.shape
+    num_kv_heads = key_cache.shape[2]
+    max_num_blocks = block_tables.shape[1]
+
+    # 分配输出
+    output = torch.empty_like(query)
+
+    # 调用 decode kernel
+    block_n = 16  # 每次处理 16 个 KV tokens
+    grid = (batch_size, num_heads)
+
+    _paged_attention_decode_kernel[grid](
+        query,
+        key_cache,
+        value_cache,
+        output,
+        block_tables,
+        context_lens,
+        scale,
+        stride_q_token=query.stride(0),
+        stride_q_head=query.stride(1),
+        stride_cache_block=key_cache.stride(0),
+        stride_cache_slot=key_cache.stride(1),
+        stride_cache_head=key_cache.stride(2),
+        stride_o_token=output.stride(0),
+        stride_o_head=output.stride(1),
+        stride_bt_batch=block_tables.stride(0),
+        stride_bt_block=block_tables.stride(1),
+        num_heads=num_heads,
+        num_kv_heads=num_kv_heads,
+        head_dim=head_dim,
+        block_size=block_size,
+        block_n=block_n,
+        max_num_blocks=max_num_blocks,
+    )
+
+    return output
 
 
 def paged_attention_triton(
@@ -259,7 +403,7 @@ def paged_attention_triton(
     value_cache: torch.Tensor,
     block_tables: torch.Tensor,
     context_lens: torch.Tensor,
-    slot_mapping: torch.Tensor,
+    cu_seqlens: torch.Tensor,
     block_size: int,
     scale: float,
     num_kv_groups: int = 1,
@@ -268,75 +412,77 @@ def paged_attention_triton(
     Triton kernel 实现的 Paged Attention.
 
     这是一个高性能的 zero-copy 实现，直接从分页的物理内存中读取 KV cache。
+    支持 decode 和 prefill 两种模式。
+
+    统一架构：
+    1. 先统一写入 KV cache（decode 用 Triton，prefill 用 naive）
+    2. 再根据模式选择 attention 计算路径
+       - Decode: 使用 Triton decode kernel
+       - Prefill: 回退到 naive 实现（不再重复写入）
 
     Args:
-        query: [num_tokens, num_heads, head_dim]
-        key: [num_tokens, num_kv_heads, head_dim]
-        value: [num_tokens, num_kv_heads, head_dim]
-        key_cache: [num_blocks, block_size, num_kv_heads, head_dim]
-        value_cache: [num_blocks, block_size, num_kv_heads, head_dim]
-        block_tables: [batch_size, max_num_blocks]
-        context_lens: [batch_size]
-        slot_mapping: [num_tokens]
-        block_size: int
-        scale: float (通常是 1/sqrt(head_dim))
-        num_kv_groups: int (GQA group数，num_heads // num_kv_heads)
+        query: Query tensor, shape [num_tokens, num_heads, head_dim]
+        key: 新计算的 Key tensor, shape [num_tokens, num_kv_heads, head_dim]
+        value: 新计算的 Value tensor, shape [num_tokens, num_kv_heads, head_dim]
+        key_cache: 物理 key cache, shape [num_blocks, block_size, num_kv_heads, head_dim]
+        value_cache: 物理 value cache, shape [num_blocks, block_size, num_kv_heads, head_dim]
+        block_tables: Block 映射表, shape [batch_size, max_num_blocks]
+        context_lens: 每个序列的上下文长度（写入前）, shape [batch_size]
+        cu_seqlens: 累积序列长度, shape [batch_size + 1]
+        block_size: 每个 block 的 token 数
+        scale: Attention scale factor (通常是 1/sqrt(head_dim))
+        num_kv_groups: 每个 KV head 对应的 Q heads 数量（用于 GQA）
 
     Returns:
-        output: [num_tokens, num_heads, head_dim]
+        Attention output, shape [num_tokens, num_heads, head_dim]
     """
     num_tokens, num_heads, head_dim = query.shape
-    num_kv_heads = key.shape[1]
     batch_size = block_tables.shape[0]
 
-    # 1. 写入新的 K, V 到 cache
-    write_kv_to_cache_triton(key, value, key_cache, value_cache, slot_mapping, block_size)
-
-    # 2. 分配输出
-    output = torch.empty_like(query)
-
-    # 3. 检测是 decode 还是 prefill
+    # 检测是 decode 还是 prefill
     # Decode: 每个 batch 只有 1 个 token
     # Prefill: 可能有多个 tokens
     is_decode = num_tokens == batch_size
 
+    # ========================================================================
+    # 第一步：统一写入 KV cache（外层统一处理）
+    # ========================================================================
     if is_decode:
-        # Decode 路径：使用优化的 decode kernel
-        block_n = 16  # 每次处理 16 个 KV tokens
-        max_num_blocks = block_tables.shape[1]  # max_num_blocks from block_tables shape
+        # Decode 模式：使用高性能的 Triton kernel 写入
+        write_kv_to_cache_triton(
+            key, value, key_cache, value_cache, block_tables, context_lens, cu_seqlens, block_size
+        )
+    else:
+        # Prefill 模式：使用 naive 写入
+        # 注意：这里复用 paged_attention_naive 的写入逻辑
+        from minillm.attention.paged_attention import _write_kv_to_cache_naive
 
-        grid = (batch_size, num_heads)
+        _write_kv_to_cache_naive(
+            key, value, key_cache, value_cache, block_tables, context_lens, cu_seqlens, block_size
+        )
 
-        _paged_attention_decode_kernel[grid](
+    # ========================================================================
+    # 第二步：计算 attention（cache 已写入，只做计算）
+    # ========================================================================
+    if is_decode:
+        # Decode 路径：使用 Triton decode kernel
+        # context_lens + 1 因为我们刚写入了新 token
+        output = paged_attention_decode_triton(
             query,
             key_cache,
             value_cache,
-            output,
             block_tables,
-            context_lens,
+            context_lens + 1,
+            block_size,
             scale,
-            stride_q_token=query.stride(0),
-            stride_q_head=query.stride(1),
-            stride_cache_block=key_cache.stride(0),
-            stride_cache_slot=key_cache.stride(1),
-            stride_cache_head=key_cache.stride(2),
-            stride_o_token=output.stride(0),
-            stride_o_head=output.stride(1),
-            stride_bt_batch=block_tables.stride(0),
-            stride_bt_block=block_tables.stride(1),
-            num_heads=num_heads,
-            num_kv_heads=num_kv_heads,
-            head_dim=head_dim,
-            block_size=block_size,
-            block_n=block_n,
-            max_num_blocks=max_num_blocks,
         )
     else:
-        # Prefill 路径：暂时回退到 naive 实现
+        # Prefill 路径：回退到 naive 实现
+        # 重要：write_cache=False，因为我们已经在上面写入了
         # TODO: 实现 Triton prefill kernel
         from minillm.attention.paged_attention import paged_attention_naive
 
-        return paged_attention_naive(
+        output = paged_attention_naive(
             query,
             key,
             value,
@@ -344,10 +490,11 @@ def paged_attention_triton(
             value_cache,
             block_tables,
             context_lens,
-            slot_mapping,
+            cu_seqlens,
             block_size,
             scale,
             num_kv_groups,
+            write_cache=False,  # 关键：跳过写入，避免重复
         )
 
     return output

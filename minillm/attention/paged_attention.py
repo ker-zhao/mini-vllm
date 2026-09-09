@@ -2,7 +2,57 @@
 
 import torch
 
-from minillm.attention.cache_ops import read_kv_from_cache, write_kv_to_cache
+from minillm.attention.cache_ops import read_kv_from_cache
+
+
+def _write_kv_to_cache_naive(
+    key: torch.Tensor,
+    value: torch.Tensor,
+    key_cache: torch.Tensor,
+    value_cache: torch.Tensor,
+    block_tables: torch.Tensor,
+    context_lens: torch.Tensor,
+    cu_seqlens: torch.Tensor,
+    block_size: int,
+) -> None:
+    """
+    将新计算的 K, V 写入 paged KV cache (naive PyTorch 实现).
+
+    这是一个简单的 PyTorch 实现，用于 paged_attention_naive 函数。
+
+    Args:
+        key: 新计算的 key tensor, shape [num_tokens, num_kv_heads, head_dim]
+        value: 新计算的 value tensor, shape [num_tokens, num_kv_heads, head_dim]
+        key_cache: 物理 key cache, shape [num_blocks, block_size, num_kv_heads, head_dim]
+        value_cache: 物理 value cache, shape [num_blocks, block_size, num_kv_heads, head_dim]
+        block_tables: Block 映射表, shape [batch_size, max_num_blocks]
+        context_lens: 每个序列的上下文长度, shape [batch_size]
+        cu_seqlens: 累积序列长度, shape [batch_size + 1]
+        block_size: 每个 block 的 token 数
+    """
+    batch_size = block_tables.shape[0]
+
+    for seq_idx in range(batch_size):
+        seq_start = cu_seqlens[seq_idx].item()
+        seq_end = cu_seqlens[seq_idx + 1].item()
+        seq_len = int(seq_end - seq_start)
+        context_len = context_lens[seq_idx].item()
+
+        # 处理当前序列的所有 tokens
+        for i in range(seq_len):
+            token_idx = seq_start + i
+            position = context_len + i
+
+            # 计算逻辑块号和块内偏移
+            logical_block = position // block_size
+            offset_in_block = position % block_size
+
+            # 通过 block_tables 获取物理块号
+            physical_block = block_tables[seq_idx, logical_block].item()
+
+            # 写入 K 和 V
+            key_cache[physical_block, offset_in_block] = key[token_idx]
+            value_cache[physical_block, offset_in_block] = value[token_idx]
 
 
 def paged_attention_naive(
@@ -13,10 +63,11 @@ def paged_attention_naive(
     value_cache: torch.Tensor,
     block_tables: torch.Tensor,
     context_lens: torch.Tensor,
-    slot_mapping: torch.Tensor,
+    cu_seqlens: torch.Tensor,
     block_size: int,
     scale: float,
     num_kv_groups: int = 1,
+    write_cache: bool = True,
 ) -> torch.Tensor:
     """
     统一的 paged attention 实现（PyTorch 原生版本）.
@@ -24,7 +75,7 @@ def paged_attention_naive(
     支持 prefill（query_len > 1）和 decode（query_len = 1）场景。
 
     工作流程：
-    1. 使用 write_kv_to_cache() 将新的 K, V 写入 cache
+    1. (可选) 使用 _write_kv_to_cache_naive() 将新的 K, V 写入 cache
     2. 使用 read_kv_from_cache() 从 cache 读取完整的 K, V
     3. 如果是 GQA，对 K, V 进行 repeat_interleave
     4. 计算 attention（使用 torch.nn.functional.scaled_dot_product_attention）
@@ -38,10 +89,12 @@ def paged_attention_naive(
         value_cache: 物理 value cache, shape [num_blocks, block_size, num_kv_heads, head_dim]
         block_tables: Block 映射表, shape [batch_size, max_num_blocks]
         context_lens: 每个序列的上下文长度, shape [batch_size]
-        slot_mapping: 新 token 的写入位置, shape [num_tokens]
+        cu_seqlens: 累积序列长度, shape [batch_size + 1]
         block_size: 每个 block 的 token 数
         scale: Attention scale factor (通常是 1/sqrt(head_dim))
         num_kv_groups: 每个 KV head 对应的 Q heads 数量（用于 GQA）
+        write_cache: 是否写入 cache，默认 True。设为 False 时跳过写入步骤，
+                     适用于 cache 已由外层统一写入的场景。
 
     Returns:
         Attention output, shape [num_tokens, num_heads, head_dim]
@@ -55,55 +108,34 @@ def paged_attention_naive(
         >>> value_cache = torch.randn(10, 16, 4, 128)
         >>> block_tables = torch.tensor([[0, 1, 2, -1]])
         >>> context_lens = torch.tensor([35])
-        >>> slot_mapping = torch.tensor([35])
+        >>> cu_seqlens = torch.tensor([0, 1])  # 1 token
         >>> output = paged_attention_naive(
         ...     query, key, value, key_cache, value_cache,
-        ...     block_tables, context_lens, slot_mapping,
+        ...     block_tables, context_lens, cu_seqlens,
         ...     block_size=16, scale=0.0884, num_kv_groups=2
         ... )
         >>> output.shape
         torch.Size([1, 8, 128])
     """
-    # 1. 将新的 K, V 写入 cache
-    write_kv_to_cache(key, value, key_cache, value_cache, slot_mapping, block_size)
+    # 1. 将新的 K, V 写入 cache（可选）
+    if write_cache:
+        _write_kv_to_cache_naive(
+            key, value, key_cache, value_cache, block_tables, context_lens, cu_seqlens, block_size
+        )
 
     # 2. 逐序列处理
     batch_size = block_tables.shape[0]
 
-    # 检测是否是decode场景（每个batch一个token）
-    is_decode = query.shape[0] == batch_size
-
     outputs = []
-    query_idx = 0
 
-    for batch_idx in range(batch_size):
-        context_len = context_lens[batch_idx].item()
-
-        # 计算当前序列有多少个 query tokens
-        if is_decode:
-            # Decode: 每个序列1个token
-            num_query_tokens = 1
-        else:
-            # Prefill: 需要根据slot_mapping推断
-            if batch_idx < batch_size - 1:
-                # 查找下一个序列的起始位置
-                next_context_len = context_lens[batch_idx + 1].item()
-                # 下一个序列的第一个slot应该是其context_len
-                try:
-                    next_slot_start = slot_mapping[query_idx:].tolist().index(next_context_len)
-                    num_query_tokens = next_slot_start
-                except ValueError:
-                    # 如果找不到，可能是最后一个序列
-                    num_query_tokens = query.shape[0] - query_idx
-            else:
-                # 最后一个序列：剩余所有 tokens
-                num_query_tokens = query.shape[0] - query_idx
+    for seq_idx in range(batch_size):
+        seq_start = int(cu_seqlens[seq_idx].item())
+        seq_end = int(cu_seqlens[seq_idx + 1].item())
+        num_query_tokens = seq_end - seq_start
+        context_len = context_lens[seq_idx].item()
 
         # 当前序列的 queries
-        seq_queries = query[
-            query_idx : query_idx + num_query_tokens
-        ]  # [num_query_tokens, num_heads, head_dim]
-        query_idx += num_query_tokens
+        seq_queries = query[seq_start:seq_end]  # [num_query_tokens, num_heads, head_dim]
 
         # 3. 从 cache 读取完整的 K, V（包括刚写入的）
         # 更新后的 context_len
@@ -112,7 +144,7 @@ def paged_attention_naive(
         full_key, full_value = read_kv_from_cache(
             key_cache,
             value_cache,
-            block_table=block_tables[batch_idx],
+            block_table=block_tables[seq_idx],
             context_len=new_context_len,
             block_size=block_size,
         )

@@ -112,7 +112,7 @@ class ModelRunner:
             batch_input_ids,
             block_tables,
             context_lens,
-            slot_mapping,
+            cu_seqlens,
         ) = self._prepare_paged_attention_inputs(scheduler_output, request_ids)
 
         # 2. 模型前向传播（使用 Paged Attention）
@@ -121,7 +121,7 @@ class ModelRunner:
                 batch_input_ids,
                 block_tables=block_tables,
                 context_lens=context_lens,
-                slot_mapping=slot_mapping,
+                cu_seqlens=cu_seqlens,
                 kv_caches=self.block_manager.get_all_kv_cache(),
                 use_cache=False,  # Paged Attention 不需要返回 KV cache
             )
@@ -156,12 +156,12 @@ class ModelRunner:
         准备 Paged Attention 的输入
 
         Returns:
-            (input_ids, block_tables, context_lens, slot_mapping)
+            (input_ids, block_tables, context_lens, cu_seqlens)
         """
         batch_input_ids_list = []
         block_tables_list = []
         context_lens_list = []
-        slot_mapping_list = []
+        num_tokens_per_seq = []
 
         for scheduled_req in scheduler_output.scheduled_requests:
             request_id = scheduled_req.request_id
@@ -177,6 +177,7 @@ class ModelRunner:
                 input_ids = torch.tensor([last_token_id], dtype=torch.long, device=self.device)
 
             batch_input_ids_list.append(input_ids)
+            num_tokens_per_seq.append(len(input_ids))
 
             # 准备 block_table
             block_table = sequence.block_table
@@ -184,17 +185,6 @@ class ModelRunner:
 
             # 准备 context_len（已填充的 token 数）
             context_lens_list.append(block_table.num_filled_tokens)
-
-            # 准备 slot_mapping（新 token 的写入位置）
-            num_new_tokens = len(input_ids)
-            for i in range(num_new_tokens):
-                # 计算写入位置
-                token_position = block_table.num_filled_tokens + i
-                block_idx = token_position // self.block_manager.block_size
-                offset_in_block = token_position % self.block_manager.block_size
-                physical_block_id = block_table.block_ids[block_idx]
-                slot_id = physical_block_id * self.block_manager.block_size + offset_in_block
-                slot_mapping_list.append(slot_id)
 
         # 拼接所有序列的 input_ids
         batch_input_ids = torch.cat(batch_input_ids_list, dim=0).to(self.device)
@@ -215,10 +205,12 @@ class ModelRunner:
         # 构建 context_lens tensor
         context_lens = torch.tensor(context_lens_list, dtype=torch.long, device=self.device)
 
-        # 构建 slot_mapping tensor
-        slot_mapping = torch.tensor(slot_mapping_list, dtype=torch.long, device=self.device)
+        # 构建 cu_seqlens tensor (累积序列长度)
+        cu_seqlens = torch.zeros(len(request_ids) + 1, dtype=torch.int32, device=self.device)
+        for i, num_tokens in enumerate(num_tokens_per_seq):
+            cu_seqlens[i + 1] = cu_seqlens[i] + num_tokens
 
-        return batch_input_ids, block_tables, context_lens, slot_mapping
+        return batch_input_ids, block_tables, context_lens, cu_seqlens
 
     def _prepare_batch_inputs(
         self, scheduler_output: SchedulerOutput

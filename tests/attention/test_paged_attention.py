@@ -6,6 +6,24 @@ import torch
 from minillm.attention.paged_attention import paged_attention_naive
 
 
+def make_cu_seqlens(batch_size: int, num_tokens_per_seq: list[int], device) -> torch.Tensor:
+    """
+    构造 cu_seqlens tensor。
+
+    Args:
+        batch_size: batch 大小
+        num_tokens_per_seq: 每个序列的 token 数量列表
+        device: 设备
+
+    Returns:
+        cu_seqlens: shape [batch_size + 1]
+    """
+    cu_seqlens = torch.zeros(batch_size + 1, dtype=torch.int32, device=device)
+    for i in range(batch_size):
+        cu_seqlens[i + 1] = cu_seqlens[i] + num_tokens_per_seq[i]
+    return cu_seqlens
+
+
 def reference_attention(
     query: torch.Tensor,
     key: torch.Tensor,
@@ -93,8 +111,8 @@ class TestPagedAttentionNaive:
         new_key = torch.randn(1, num_kv_heads, head_dim, dtype=torch.float32, device=device)
         new_value = torch.randn(1, num_kv_heads, head_dim, dtype=torch.float32, device=device)
 
-        # Slot mapping: 写入位置为 context_len (下一个位置)
-        slot_mapping = torch.tensor([context_len], dtype=torch.long, device=device)
+        # cu_seqlens: decode 模式，1 个 token
+        cu_seqlens = make_cu_seqlens(1, [1], device)
 
         # Paged attention 输出
         output_paged = paged_attention_naive(
@@ -105,7 +123,7 @@ class TestPagedAttentionNaive:
             value_cache=value_cache,
             block_tables=block_tables,
             context_lens=context_lens,
-            slot_mapping=slot_mapping,
+            cu_seqlens=cu_seqlens,
             block_size=block_size,
             scale=scale,
             num_kv_groups=num_kv_groups,
@@ -174,8 +192,8 @@ class TestPagedAttentionNaive:
             query_len, num_kv_heads, head_dim, dtype=torch.float32, device=device
         )
 
-        # Slot mapping: 写入前 query_len 个位置
-        slot_mapping = torch.arange(query_len, dtype=torch.long, device=device)
+        # cu_seqlens: prefill 模式，query_len 个 tokens
+        cu_seqlens = make_cu_seqlens(1, [query_len], device)
 
         # Paged attention 输出
         output_paged = paged_attention_naive(
@@ -186,7 +204,7 @@ class TestPagedAttentionNaive:
             value_cache=value_cache,
             block_tables=block_tables,
             context_lens=context_lens,
-            slot_mapping=slot_mapping,
+            cu_seqlens=cu_seqlens,
             block_size=block_size,
             scale=scale,
             num_kv_groups=num_kv_groups,
@@ -244,21 +262,8 @@ class TestPagedAttentionNaive:
             batch_size, num_kv_heads, head_dim, dtype=torch.float32, device=device
         )
 
-        # Slot mapping (物理 slot ID = physical_block * block_size + offset)
-        slot_mapping = []
-        for batch_idx in range(batch_size):
-            context_len = context_lens[batch_idx].item()
-            # 新 token 的逻辑位置
-            logical_pos = context_len
-            # 计算逻辑 block 和 offset
-            logical_block = logical_pos // block_size
-            offset_in_block = logical_pos % block_size
-            # 获取物理 block
-            physical_block = block_tables[batch_idx, logical_block].item()
-            # 计算物理 slot
-            physical_slot = physical_block * block_size + offset_in_block
-            slot_mapping.append(physical_slot)
-        slot_mapping = torch.tensor(slot_mapping, dtype=torch.long, device=device)
+        # cu_seqlens: decode 模式，每个序列 1 个 token
+        cu_seqlens = make_cu_seqlens(batch_size, [1, 1, 1], device)
 
         # Paged attention 输出
         output_paged = paged_attention_naive(
@@ -269,7 +274,7 @@ class TestPagedAttentionNaive:
             value_cache=value_cache,
             block_tables=block_tables,
             context_lens=context_lens,
-            slot_mapping=slot_mapping,
+            cu_seqlens=cu_seqlens,
             block_size=block_size,
             scale=scale,
             num_kv_groups=num_kv_groups,
@@ -343,7 +348,8 @@ class TestPagedAttentionNaive:
         new_key = torch.randn(1, num_kv_heads, head_dim, dtype=torch.float32, device=device)
         new_value = torch.randn(1, num_kv_heads, head_dim, dtype=torch.float32, device=device)
 
-        slot_mapping = torch.tensor([context_len], dtype=torch.long, device=device)
+        # cu_seqlens: decode 模式，1 个 token
+        cu_seqlens = make_cu_seqlens(1, [1], device)
 
         # Paged attention
         output_paged = paged_attention_naive(
@@ -354,7 +360,7 @@ class TestPagedAttentionNaive:
             value_cache=value_cache,
             block_tables=block_tables,
             context_lens=context_lens,
-            slot_mapping=slot_mapping,
+            cu_seqlens=cu_seqlens,
             block_size=block_size,
             scale=scale,
             num_kv_groups=num_kv_groups,

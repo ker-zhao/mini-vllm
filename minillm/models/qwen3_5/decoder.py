@@ -47,7 +47,7 @@ class Qwen3_5DecoderLayer(nn.Module):
         kv_cache: tuple[torch.Tensor, torch.Tensor] | torch.Tensor | None = None,
         block_tables: torch.Tensor | None = None,
         context_lens: torch.Tensor | None = None,
-        slot_mapping: torch.Tensor | None = None,
+        cu_seqlens: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, tuple[torch.Tensor, torch.Tensor] | torch.Tensor | None]:
         """
         Args:
@@ -59,7 +59,7 @@ class Qwen3_5DecoderLayer(nn.Module):
                 - linear_attention: recurrent_state
             block_tables: [batch_size, max_num_blocks] (paged attention)
             context_lens: [batch_size] (paged attention)
-            slot_mapping: [num_tokens] (paged attention)
+            cu_seqlens: [batch_size + 1] (paged attention)
 
         Returns:
             (hidden_states, new_kv_cache)
@@ -88,7 +88,7 @@ class Qwen3_5DecoderLayer(nn.Module):
                     kv_cache=None,  # 不使用传统 KV cache
                     block_tables=block_tables,
                     context_lens=context_lens,
-                    slot_mapping=slot_mapping,
+                    cu_seqlens=cu_seqlens,
                     key_cache=key_cache,
                     value_cache=value_cache,
                 )

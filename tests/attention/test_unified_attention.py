@@ -12,6 +12,24 @@ pytestmark = pytest.mark.skipif(
 )
 
 
+def make_cu_seqlens(batch_size: int, num_tokens_per_seq: list[int], device) -> torch.Tensor:
+    """
+    构造 cu_seqlens tensor。
+
+    Args:
+        batch_size: batch 大小
+        num_tokens_per_seq: 每个序列的 token 数量列表
+        device: 设备
+
+    Returns:
+        cu_seqlens: shape [batch_size + 1]
+    """
+    cu_seqlens = torch.zeros(batch_size + 1, dtype=torch.int32, device=device)
+    for i in range(batch_size):
+        cu_seqlens[i + 1] = cu_seqlens[i] + num_tokens_per_seq[i]
+    return cu_seqlens
+
+
 def test_unified_attention_decode():
     """测试 unified attention 的 decode 场景."""
     batch_size = 4
@@ -46,8 +64,8 @@ def test_unified_attention_decode():
     # Context lengths (每个序列已有的 token 数)
     context_lens = torch.tensor([15, 30, 45, 50], device=device, dtype=torch.int32)
 
-    # Slot mapping (新 token 写入的位置)
-    slot_mapping = context_lens.clone()  # decode 时写入 context_len 位置
+    # cu_seqlens - decode 模式，每个序列 1 个 token
+    cu_seqlens = make_cu_seqlens(batch_size, [1, 1, 1, 1], device)
 
     scale = 1.0 / (head_dim**0.5)
     num_kv_groups = num_heads // num_kv_heads
@@ -61,7 +79,7 @@ def test_unified_attention_decode():
         value_cache.clone(),
         block_tables,
         context_lens,
-        slot_mapping,
+        cu_seqlens,
         block_size,
         scale,
         num_kv_groups,
@@ -76,7 +94,7 @@ def test_unified_attention_decode():
         value_cache.clone(),
         block_tables,
         context_lens,
-        slot_mapping,
+        cu_seqlens,
         block_size,
         scale,
         num_kv_groups,
@@ -129,13 +147,8 @@ def test_unified_attention_prefill():
     # Context lengths (prefill 开始时为 0)
     context_lens = torch.tensor([0, 0], device=device, dtype=torch.int32)
 
-    # Slot mapping (每个 token 写入的位置)
-    slot_mapping = torch.cat(
-        [
-            torch.arange(seq_lens[0], device=device, dtype=torch.int32),
-            torch.arange(seq_lens[1], device=device, dtype=torch.int32),
-        ]
-    )
+    # cu_seqlens - prefill 模式
+    cu_seqlens = make_cu_seqlens(batch_size, seq_lens, device)
 
     scale = 1.0 / (head_dim**0.5)
     num_kv_groups = num_heads // num_kv_heads
@@ -149,7 +162,7 @@ def test_unified_attention_prefill():
         value_cache.clone(),
         block_tables,
         context_lens,
-        slot_mapping,
+        cu_seqlens,
         block_size,
         scale,
         num_kv_groups,
@@ -164,7 +177,7 @@ def test_unified_attention_prefill():
         value_cache.clone(),
         block_tables,
         context_lens,
-        slot_mapping,
+        cu_seqlens,
         block_size,
         scale,
         num_kv_groups,
@@ -218,8 +231,8 @@ def test_unified_attention_mixed_batch():
         0, num_blocks, (batch_size, max_num_blocks), device=device, dtype=torch.int32
     )
 
-    # Slot mapping
-    slot_mapping = torch.tensor([20, 35] + list(range(8)), device=device, dtype=torch.int32)
+    # cu_seqlens - 混合模式
+    cu_seqlens = make_cu_seqlens(batch_size, seq_lens, device)
 
     scale = 1.0 / (head_dim**0.5)
     num_kv_groups = num_heads // num_kv_heads
@@ -233,7 +246,7 @@ def test_unified_attention_mixed_batch():
         value_cache.clone(),
         block_tables,
         context_lens,
-        slot_mapping,
+        cu_seqlens,
         block_size,
         scale,
         num_kv_groups,
@@ -248,7 +261,7 @@ def test_unified_attention_mixed_batch():
         value_cache.clone(),
         block_tables,
         context_lens,
-        slot_mapping,
+        cu_seqlens,
         block_size,
         scale,
         num_kv_groups,
@@ -297,8 +310,8 @@ def test_unified_attention_gqa():
     # Context lengths
     context_lens = torch.tensor([25, 40], device=device, dtype=torch.int32)
 
-    # Slot mapping
-    slot_mapping = context_lens.clone()
+    # cu_seqlens - decode 模式
+    cu_seqlens = make_cu_seqlens(batch_size, [1, 1], device)
 
     scale = 1.0 / (head_dim**0.5)
     num_kv_groups = num_heads // num_kv_heads
@@ -312,7 +325,7 @@ def test_unified_attention_gqa():
         value_cache.clone(),
         block_tables,
         context_lens,
-        slot_mapping,
+        cu_seqlens,
         block_size,
         scale,
         num_kv_groups,
@@ -327,7 +340,7 @@ def test_unified_attention_gqa():
         value_cache.clone(),
         block_tables,
         context_lens,
-        slot_mapping,
+        cu_seqlens,
         block_size,
         scale,
         num_kv_groups,

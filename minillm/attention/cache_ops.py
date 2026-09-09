@@ -3,46 +3,6 @@
 import torch
 
 
-def write_kv_to_cache(
-    key: torch.Tensor,
-    value: torch.Tensor,
-    key_cache: torch.Tensor,
-    value_cache: torch.Tensor,
-    slot_mapping: torch.Tensor,
-    block_size: int,
-) -> None:
-    """
-    将新计算的 K, V 写入 paged KV cache.
-
-    Args:
-        key: 新计算的 key tensor, shape [num_tokens, num_kv_heads, head_dim]
-        value: 新计算的 value tensor, shape [num_tokens, num_kv_heads, head_dim]
-        key_cache: 物理 key cache, shape [num_blocks, block_size, num_kv_heads, head_dim]
-        value_cache: 物理 value cache, shape [num_blocks, block_size, num_kv_heads, head_dim]
-        slot_mapping: 每个 token 的写入位置, shape [num_tokens]
-                     slot_mapping[i] = physical_block_id * block_size + offset_in_block
-        block_size: 每个 block 的 token 数
-
-    Example:
-        >>> key = torch.randn(3, 8, 128)  # 3 tokens, 8 heads, 128 dim
-        >>> value = torch.randn(3, 8, 128)
-        >>> key_cache = torch.zeros(10, 16, 8, 128)  # 10 blocks, block_size=16
-        >>> value_cache = torch.zeros(10, 16, 8, 128)
-        >>> slot_mapping = torch.tensor([0, 1, 2])  # 写入 block 0 的前 3 个位置
-        >>> write_kv_to_cache(key, value, key_cache, value_cache, slot_mapping, 16)
-    """
-    num_tokens = key.shape[0]
-
-    for token_idx in range(num_tokens):
-        slot_id = slot_mapping[token_idx].item()
-        physical_block_id = slot_id // block_size
-        offset_in_block = slot_id % block_size
-
-        # 写入 K 和 V
-        key_cache[physical_block_id, offset_in_block] = key[token_idx]
-        value_cache[physical_block_id, offset_in_block] = value[token_idx]
-
-
 def read_kv_from_cache(
     key_cache: torch.Tensor,
     value_cache: torch.Tensor,

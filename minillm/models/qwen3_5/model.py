@@ -54,7 +54,7 @@ class Qwen3_5Model(nn.Module):
         kv_caches: list[tuple[torch.Tensor, torch.Tensor] | torch.Tensor] | None = None,
         block_tables: torch.Tensor | None = None,
         context_lens: torch.Tensor | None = None,
-        slot_mapping: torch.Tensor | None = None,
+        cu_seqlens: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, list[tuple[torch.Tensor, torch.Tensor] | torch.Tensor]]:
         """
         Args:
@@ -64,7 +64,7 @@ class Qwen3_5Model(nn.Module):
             kv_caches: 每层的 KV cache 列表 (传统方式或 paged attention)
             block_tables: [batch_size, max_num_blocks] (paged attention)
             context_lens: [batch_size] (paged attention)
-            slot_mapping: [num_tokens] (paged attention)
+            cu_seqlens: [batch_size + 1] (paged attention)
 
         Returns:
             (hidden_states, new_kv_caches):
@@ -121,7 +121,7 @@ class Qwen3_5Model(nn.Module):
                 kv_cache=layer_kv_cache,
                 block_tables=block_tables,
                 context_lens=context_lens,
-                slot_mapping=slot_mapping,
+                cu_seqlens=cu_seqlens,
             )
 
             new_kv_caches.append(new_kv_cache)
@@ -238,7 +238,7 @@ class Qwen3_5ForCausalLM(nn.Module):
         kv_caches: list[tuple[torch.Tensor, torch.Tensor] | torch.Tensor] | None = None,
         block_tables: torch.Tensor | None = None,
         context_lens: torch.Tensor | None = None,
-        slot_mapping: torch.Tensor | None = None,
+        cu_seqlens: torch.Tensor | None = None,
         use_cache: bool = True,
     ) -> tuple[torch.Tensor, list[tuple[torch.Tensor, torch.Tensor] | torch.Tensor] | None]:
         """
@@ -249,7 +249,7 @@ class Qwen3_5ForCausalLM(nn.Module):
             kv_caches: 每层的 KV cache 列表
             block_tables: [batch_size, max_num_blocks] (paged attention)
             context_lens: [batch_size] (paged attention)
-            slot_mapping: [num_tokens] (paged attention)
+            cu_seqlens: [batch_size + 1] (paged attention)
             use_cache: 是否返回 KV cache
 
         Returns:
@@ -265,7 +265,7 @@ class Qwen3_5ForCausalLM(nn.Module):
             kv_caches=kv_caches,
             block_tables=block_tables,
             context_lens=context_lens,
-            slot_mapping=slot_mapping,
+            cu_seqlens=cu_seqlens,
         )
 
         # 计算 logits
