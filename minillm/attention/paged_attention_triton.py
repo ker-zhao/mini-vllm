@@ -410,7 +410,11 @@ def _paged_attention_prefill_kernel(
 
         # 更新累积输出: acc = acc * alpha + p @ v
         acc = acc * alpha[:, None]  # [BLOCK_M, head_dim]
-        pv = tl.dot(p, v)  # [BLOCK_M, block_size] @ [block_size, head_dim] -> [BLOCK_M, head_dim]
+        # 将 v 转换为 float32 以匹配 p 的 dtype（online softmax 中间计算使用 fp32）
+        v_fp32 = v.to(tl.float32)
+        pv = tl.dot(
+            p, v_fp32
+        )  # [BLOCK_M, block_size] @ [block_size, head_dim] -> [BLOCK_M, head_dim]
         acc = acc + pv
 
         # 更新累积和

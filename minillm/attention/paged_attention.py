@@ -164,10 +164,11 @@ def paged_attention_naive(
         v = full_value.transpose(0, 1).unsqueeze(0)  # [1, num_heads, new_context_len, head_dim]
 
         # 创建 causal mask
-        # 对于 decode: query tokens 在位置 [context_len, context_len+num_query_tokens)
-        # 可以 attend 到位置 [0, context_len+num_query_tokens) 中 <= 自己位置的所有tokens
-        # 对于 prefill: query tokens 在位置 [0, num_query_tokens)
-        # 可以 attend 到 <= 自己位置的所有tokens
+        # 关键：需要基于全局位置构建 causal mask
+        # Query tokens 在全局位置 [context_len, context_len+num_query_tokens)
+        # Key tokens 在全局位置 [0, new_context_len)
+        # Mask[i, j] = query_pos[i] >= key_pos[j]
+
         if num_query_tokens == 1 and context_len > 0:
             # Decode: 单个新token可以attend到所有历史tokens（包括自己）
             attn_output = torch.nn.functional.scaled_dot_product_attention(
@@ -177,14 +178,36 @@ def paged_attention_naive(
                 scale=scale,
                 is_causal=False,
             )
-        else:
-            # Prefill: 使用标准的causal mask
+        elif context_len == 0:
+            # Prefill without context: query 和 key 都从位置 0 开始
+            # 可以使用标准的 is_causal=True
             attn_output = torch.nn.functional.scaled_dot_product_attention(
                 q,
                 k,
                 v,
                 scale=scale,
                 is_causal=True,
+            )
+        else:
+            # Prefill with context: 需要自定义 attention mask
+            # Query positions: [context_len, context_len+1, ..., context_len+num_query_tokens-1]
+            # Key positions: [0, 1, ..., new_context_len-1]
+            query_positions = torch.arange(
+                context_len, context_len + num_query_tokens, device=q.device
+            )
+            key_positions = torch.arange(new_context_len, device=k.device)
+
+            # Causal mask: query_pos >= key_pos
+            # Shape: [num_query_tokens, new_context_len]
+            attn_mask = query_positions[:, None] >= key_positions[None, :]
+
+            # PyTorch SDPA 需要 bool mask，True 表示可以 attend
+            attn_output = torch.nn.functional.scaled_dot_product_attention(
+                q,
+                k,
+                v,
+                attn_mask=attn_mask,
+                scale=scale,
             )
         # attn_output: [1, num_heads, num_query_tokens, head_dim]
 
