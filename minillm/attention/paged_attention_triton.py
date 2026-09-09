@@ -255,6 +255,185 @@ def _paged_attention_decode_kernel(
 
 
 # ============================================================================
+# Paged Attention Prefill Kernel (多个 query tokens 的 attention)
+# ============================================================================
+
+
+@triton.jit
+def _paged_attention_prefill_kernel(
+    query_ptr,  # [num_tokens, num_heads, head_dim]
+    key_cache_ptr,  # [num_blocks, block_size, num_kv_heads, head_dim]
+    value_cache_ptr,  # [num_blocks, block_size, num_kv_heads, head_dim]
+    output_ptr,  # [num_tokens, num_heads, head_dim]
+    block_tables_ptr,  # [batch_size, max_num_blocks]
+    cu_seqlens_ptr,  # [batch_size + 1]
+    context_lens_ptr,  # [batch_size]
+    scale,
+    stride_q_token,
+    stride_q_head,
+    stride_cache_block,
+    stride_cache_slot,
+    stride_cache_head,
+    stride_o_token,
+    stride_o_head,
+    stride_bt_batch,
+    stride_bt_block,
+    num_heads: tl.constexpr,
+    num_kv_heads: tl.constexpr,
+    head_dim: tl.constexpr,
+    block_size: tl.constexpr,
+    block_m: tl.constexpr,  # 每次处理的 query tokens 数量
+    max_num_blocks: tl.constexpr,
+):
+    """
+    Paged Attention Prefill Kernel (处理多个 query tokens).
+
+    使用 online softmax 算法，每个 program 处理 BLOCK_M 个 query tokens。
+    从 paged KV cache 中按物理块读取数据，支持 causal attention。
+
+    优化设计：
+    - 每次读取一个完整的物理块（block_size 个 tokens）
+    - 只需一层循环遍历逻辑块，无需逐个 token 读取
+    - 充分利用向量化加载操作
+
+    Grid: (batch_size, num_heads, cdiv(max_seq_len, BLOCK_M))
+    """
+    # 获取当前 program 的索引
+    batch_idx = tl.program_id(0)  # 序列索引
+    head_idx = tl.program_id(1)  # head 索引
+    block_m_idx = tl.program_id(2)  # query block 索引
+
+    # 计算 KV head index (for GQA)
+    num_kv_groups = num_heads // num_kv_heads
+    kv_head_idx = head_idx // num_kv_groups
+
+    # 读取当前序列的信息
+    seq_start = tl.load(cu_seqlens_ptr + batch_idx)
+    seq_end = tl.load(cu_seqlens_ptr + batch_idx + 1)
+    seq_len = seq_end - seq_start  # 当前序列的新 token 数量
+    context_len = tl.load(context_lens_ptr + batch_idx)  # 写入前的长度
+    total_len = context_len + seq_len  # 写入后的总长度
+
+    # 计算当前 block 的 query token 范围
+    query_block_start = block_m_idx * block_m
+    offs_m = query_block_start + tl.arange(0, block_m)  # 在序列内的相对位置
+    offs_d = tl.arange(0, head_dim)
+
+    # Query token 的全局位置（在完整序列中）
+    query_positions = context_len + offs_m  # [BLOCK_M]
+
+    # 判断哪些 query tokens 是有效的
+    query_valid = offs_m < seq_len
+
+    # 加载 query tokens: [BLOCK_M, head_dim]
+    q_offs = (
+        (seq_start + offs_m[:, None]) * stride_q_token + head_idx * stride_q_head + offs_d[None, :]
+    )
+    q = tl.load(
+        query_ptr + q_offs,
+        mask=query_valid[:, None] & (offs_d[None, :] < head_dim),
+        other=0.0,
+    )
+
+    # Online softmax 初始化
+    m_i = tl.zeros([block_m], dtype=tl.float32) - float("inf")  # max score
+    l_i = tl.zeros([block_m], dtype=tl.float32)  # sum of exp(score - max)
+    acc = tl.zeros([block_m, head_dim], dtype=tl.float32)  # accumulated output
+
+    # 计算需要处理多少个逻辑块
+    num_logical_blocks = tl.cdiv(total_len, block_size)
+
+    # 用于索引 KV cache 的偏移
+    offs_n = tl.arange(0, block_size)  # [block_size]
+
+    # 遍历所有逻辑块
+    for logical_block_idx in range(max_num_blocks):
+        # 当前逻辑块是否有效（使用条件而不是 break）
+        block_is_valid = logical_block_idx < num_logical_blocks
+
+        # 读取物理块 ID
+        block_table_offs = batch_idx * stride_bt_batch + logical_block_idx * stride_bt_block
+        physical_block_id = tl.load(block_tables_ptr + block_table_offs)
+
+        # 判断是否需要处理这个块：物理块有效且逻辑块有效
+        should_process = (physical_block_id >= 0) & block_is_valid
+
+        # 当 should_process 为 False 时，将 physical_block_id 设为 0 避免非法访问
+        # 反正后续会被 mask 掉
+        safe_physical_block_id = tl.where(should_process, physical_block_id, 0)
+
+        # 当前逻辑块对应的全局 token 位置范围
+        kv_block_start = logical_block_idx * block_size
+        kv_positions = kv_block_start + offs_n  # [block_size]
+
+        # 判断哪些 KV tokens 是有效的
+        kv_valid = kv_positions < total_len
+
+        # Causal mask: query_pos >= kv_pos
+        # [BLOCK_M, block_size]
+        causal_mask = query_positions[:, None] >= kv_positions[None, :]
+        mask = causal_mask & kv_valid[None, :] & query_valid[:, None] & should_process
+
+        # 从 paged cache 读取整个块的 K 和 V
+        # K: [block_size, head_dim], 需要转置为 [head_dim, block_size]
+        # V: [block_size, head_dim]
+        cache_offs = (
+            safe_physical_block_id * stride_cache_block
+            + offs_n[:, None] * stride_cache_slot
+            + kv_head_idx * stride_cache_head
+            + offs_d[None, :]
+        )
+
+        k = tl.load(
+            key_cache_ptr + cache_offs,
+            mask=kv_valid[:, None] & (offs_d[None, :] < head_dim) & should_process,
+            other=0.0,
+        )  # [block_size, head_dim]
+
+        v = tl.load(
+            value_cache_ptr + cache_offs,
+            mask=kv_valid[:, None] & (offs_d[None, :] < head_dim) & should_process,
+            other=0.0,
+        )  # [block_size, head_dim]
+
+        # 转置 K: [block_size, head_dim] -> [head_dim, block_size]
+        k = tl.trans(k)  # [head_dim, block_size]
+
+        # 计算 QK^T: [BLOCK_M, head_dim] @ [head_dim, block_size] = [BLOCK_M, block_size]
+        qk = tl.dot(q, k) * scale
+        qk = tl.where(mask, qk, float("-inf"))
+
+        # Online softmax 更新
+        m_ij = tl.maximum(m_i, tl.max(qk, axis=1))  # [BLOCK_M]
+        alpha = tl.exp(m_i - m_ij)  # [BLOCK_M]
+        p = tl.exp(qk - m_ij[:, None])  # [BLOCK_M, block_size]
+
+        # 更新累积输出: acc = acc * alpha + p @ v
+        acc = acc * alpha[:, None]  # [BLOCK_M, head_dim]
+        pv = tl.dot(p, v)  # [BLOCK_M, block_size] @ [block_size, head_dim] -> [BLOCK_M, head_dim]
+        acc = acc + pv
+
+        # 更新累积和
+        l_i = l_i * alpha + tl.sum(p, axis=1)  # [BLOCK_M]
+
+        # 更新 max
+        m_i = m_ij
+
+    # 最终归一化
+    acc = acc / l_i[:, None]
+
+    # 写入输出
+    o_offs = (
+        (seq_start + offs_m[:, None]) * stride_o_token + head_idx * stride_o_head + offs_d[None, :]
+    )
+    tl.store(
+        output_ptr + o_offs,
+        acc,
+        mask=query_valid[:, None] & (offs_d[None, :] < head_dim),
+    )
+
+
+# ============================================================================
 # Python 包装函数
 # ============================================================================
 
@@ -395,6 +574,95 @@ def paged_attention_decode_triton(
     return output
 
 
+def paged_attention_prefill_triton(
+    query: torch.Tensor,
+    key_cache: torch.Tensor,
+    value_cache: torch.Tensor,
+    block_tables: torch.Tensor,
+    context_lens: torch.Tensor,
+    cu_seqlens: torch.Tensor,
+    block_size: int,
+    scale: float,
+) -> torch.Tensor:
+    """
+    Prefill 阶段的 paged attention（每个序列有多个 query tokens）。
+
+    这是一个独立的 host 端函数，专门处理 prefill 场景，直接调用 _paged_attention_prefill_kernel。
+
+    注意：
+    - context_lens 应该是写入新 KV 后的长度（包括当前所有新 tokens）
+    - 支持 causal attention（prefill 场景必需）
+    - kernel 内部按物理块读取，每次读取一个完整的块
+
+    Args:
+        query: Query tensor, shape [num_tokens, num_heads, head_dim]
+        key_cache: 物理 key cache, shape [num_blocks, block_size, num_kv_heads, head_dim]
+        value_cache: 物理 value cache, shape [num_blocks, block_size, num_kv_heads, head_dim]
+        block_tables: Block 映射表, shape [batch_size, max_num_blocks]
+        context_lens: 每个序列的上下文长度（写入前），shape [batch_size]
+        cu_seqlens: 累积序列长度, shape [batch_size + 1]
+        block_size: 每个 block 的 token 数
+        scale: Attention scale factor (通常是 1/sqrt(head_dim))
+
+    Returns:
+        Attention output, shape [num_tokens, num_heads, head_dim]
+    """
+    num_tokens, num_heads, head_dim = query.shape
+    num_kv_heads = key_cache.shape[2]
+    max_num_blocks = block_tables.shape[1]
+    batch_size = block_tables.shape[0]
+
+    # 确保 cu_seqlens 和 context_lens 是 int32 类型
+    if cu_seqlens.dtype != torch.int32:
+        cu_seqlens = cu_seqlens.to(torch.int32)
+    if context_lens.dtype != torch.int32:
+        context_lens = context_lens.to(torch.int32)
+
+    # 计算最大序列长度（用于确定 grid 大小）
+    max_seq_len = 0
+    for i in range(batch_size):
+        seq_len = int(cu_seqlens[i + 1].item() - cu_seqlens[i].item())
+        max_seq_len = max(max_seq_len, seq_len)
+
+    # 选择 block 大小（参考 vLLM）
+    block_m = 32 if query.dtype == torch.float32 else 64
+
+    # 分配输出
+    output = torch.empty_like(query)
+
+    # 调用 prefill kernel
+    # Grid: (batch_size, num_heads, cdiv(max_seq_len, BLOCK_M))
+    grid = (batch_size, num_heads, triton.cdiv(max_seq_len, block_m))
+
+    _paged_attention_prefill_kernel[grid](
+        query,
+        key_cache,
+        value_cache,
+        output,
+        block_tables,
+        cu_seqlens,
+        context_lens,
+        scale,
+        stride_q_token=query.stride(0),
+        stride_q_head=query.stride(1),
+        stride_cache_block=key_cache.stride(0),
+        stride_cache_slot=key_cache.stride(1),
+        stride_cache_head=key_cache.stride(2),
+        stride_o_token=output.stride(0),
+        stride_o_head=output.stride(1),
+        stride_bt_batch=block_tables.stride(0),
+        stride_bt_block=block_tables.stride(1),
+        num_heads=num_heads,
+        num_kv_heads=num_kv_heads,
+        head_dim=head_dim,
+        block_size=block_size,
+        block_m=block_m,
+        max_num_blocks=max_num_blocks,
+    )
+
+    return output
+
+
 def paged_attention_triton(
     query: torch.Tensor,
     key: torch.Tensor,
@@ -477,15 +745,10 @@ def paged_attention_triton(
             scale,
         )
     else:
-        # Prefill 路径：回退到 naive 实现
-        # 重要：write_cache=False，因为我们已经在上面写入了
-        # TODO: 实现 Triton prefill kernel
-        from minillm.attention.paged_attention import paged_attention_naive
-
-        output = paged_attention_naive(
+        # Prefill 路径：使用 Triton prefill kernel
+        # 注意：context_lens 还是写入前的长度，kernel 内部会处理
+        output = paged_attention_prefill_triton(
             query,
-            key,
-            value,
             key_cache,
             value_cache,
             block_tables,
@@ -493,8 +756,6 @@ def paged_attention_triton(
             cu_seqlens,
             block_size,
             scale,
-            num_kv_groups,
-            write_cache=False,  # 关键：跳过写入，避免重复
         )
 
     return output
