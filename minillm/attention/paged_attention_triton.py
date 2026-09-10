@@ -143,13 +143,13 @@ def _paged_attention_decode_kernel(
     num_kv_heads: tl.constexpr,
     head_dim: tl.constexpr,
     block_size: tl.constexpr,
-    block_n: tl.constexpr,  # 每次处理的 KV tokens 数量
     max_num_blocks: tl.constexpr,
 ):
     """
     Paged Attention Decode Kernel (针对单个 query token).
 
     使用 online softmax 算法逐 block 计算 attention.
+    每次处理一个完整的物理块（block_size 个 tokens）。
 
     Grid: (batch_size, num_heads)
     """
@@ -176,7 +176,10 @@ def _paged_attention_decode_kernel(
     l_i = 0.0  # sum of exp(score - max)
     acc = tl.zeros([head_dim], dtype=tl.float32)  # accumulated output
 
-    # 遍历所有可能的 blocks (使用静态上限)
+    # 用于索引 KV cache 的偏移（一次读取整个 block）
+    offs_n = tl.arange(0, block_size)  # [block_size]
+
+    # 遍历所有逻辑块（只有一层循环）
     for block_idx in range(max_num_blocks):
         # 读取 physical block id
         block_table_offs = batch_idx * stride_bt_batch + block_idx * stride_bt_block
@@ -185,66 +188,67 @@ def _paged_attention_decode_kernel(
         # 检查是否是有效的 block
         block_valid = physical_block_id >= 0
 
-        # 当前 block 的有效 token 数
+        # 当前 block 的起始位置
         block_start = block_idx * block_size
-        block_end = tl.minimum(block_start + block_size, context_len)
         block_has_tokens = block_start < context_len
 
         # 只处理有效且有tokens的blocks
         should_process = block_valid & block_has_tokens
 
-        # 遍历 block 中的所有 tokens (按 block_n 分块)
-        for n_start in range(0, block_size, block_n):
-            offs_n = n_start + tl.arange(0, block_n)
+        # 当 should_process 为 False 时，设置 safe_physical_block_id 为 0 避免非法访问
+        safe_physical_block_id = tl.where(should_process, physical_block_id, 0)
 
-            # 计算全局 token position
-            token_positions = block_start + offs_n
-            mask = (token_positions < block_end) & should_process
+        # 计算当前 block 中每个 token 的全局位置
+        token_positions = block_start + offs_n  # [block_size]
 
-            # 读取 K: [BLOCK_N, head_dim]
-            k_offs = (
-                physical_block_id * stride_cache_block
-                + offs_n[:, None] * stride_cache_slot
-                + kv_head_idx * stride_cache_head
-                + offs_d[None, :]
-            )
-            k = tl.load(
-                key_cache_ptr + k_offs,
-                mask=mask[:, None] & (offs_d[None, :] < head_dim),
-                other=0.0,
-            )
+        # 判断哪些 tokens 是有效的
+        tokens_valid = token_positions < context_len
+        mask = tokens_valid & should_process  # [block_size]
 
-            # 计算 attention scores: Q @ K^T
-            # q: [head_dim], k: [BLOCK_N, head_dim]
-            qk = tl.sum(q[None, :] * k, axis=1) * scale  # [BLOCK_N]
-            qk = tl.where(mask, qk, float("-inf"))
+        # 一次性读取整个 block 的 K: [block_size, head_dim]
+        k_offs = (
+            safe_physical_block_id * stride_cache_block
+            + offs_n[:, None] * stride_cache_slot
+            + kv_head_idx * stride_cache_head
+            + offs_d[None, :]
+        )
+        k = tl.load(
+            key_cache_ptr + k_offs,
+            mask=mask[:, None] & (offs_d[None, :] < head_dim),
+            other=0.0,
+        )  # [block_size, head_dim]
 
-            # Online softmax 更新 (参考 vLLM 实现)
-            n_e_max = tl.maximum(tl.max(qk, 0), m_i)
-            re_scale = tl.exp(m_i - n_e_max)
-            p = tl.exp(qk - n_e_max)
+        # 计算 attention scores: Q @ K^T
+        # q: [head_dim], k: [block_size, head_dim]
+        qk = tl.sum(q[None, :] * k, axis=1) * scale  # [block_size]
+        qk = tl.where(mask, qk, float("-inf"))
 
-            # 读取 V: [BLOCK_N, head_dim]
-            v_offs = (
-                physical_block_id * stride_cache_block
-                + offs_n[:, None] * stride_cache_slot
-                + kv_head_idx * stride_cache_head
-                + offs_d[None, :]
-            )
-            v = tl.load(
-                value_cache_ptr + v_offs,
-                mask=mask[:, None] & (offs_d[None, :] < head_dim),
-                other=0.0,
-            )
+        # Online softmax 更新
+        n_e_max = tl.maximum(tl.max(qk, 0), m_i)
+        re_scale = tl.exp(m_i - n_e_max)
+        p = tl.exp(qk - n_e_max)  # [block_size]
 
-            # 更新累积输出 (先缩放旧的，再加新的)
-            acc = acc * re_scale + tl.sum(p[:, None] * v, axis=0)
+        # 一次性读取整个 block 的 V: [block_size, head_dim]
+        v_offs = (
+            safe_physical_block_id * stride_cache_block
+            + offs_n[:, None] * stride_cache_slot
+            + kv_head_idx * stride_cache_head
+            + offs_d[None, :]
+        )
+        v = tl.load(
+            value_cache_ptr + v_offs,
+            mask=mask[:, None] & (offs_d[None, :] < head_dim),
+            other=0.0,
+        )  # [block_size, head_dim]
 
-            # 更新累积和
-            l_i = l_i * re_scale + tl.sum(p, 0)
+        # 更新累积输出 (先缩放旧的，再加新的)
+        acc = acc * re_scale + tl.sum(p[:, None] * v, axis=0)  # [head_dim]
 
-            # 更新 max
-            m_i = n_e_max
+        # 更新累积和
+        l_i = l_i * re_scale + tl.sum(p, 0)
+
+        # 更新 max
+        m_i = n_e_max
 
     # 最终归一化
     acc = acc / l_i
@@ -546,8 +550,7 @@ def paged_attention_decode_triton(
     # 分配输出
     output = torch.empty_like(query)
 
-    # 调用 decode kernel
-    block_n = 16  # 每次处理 16 个 KV tokens
+    # 调用 decode kernel（每次处理整个 block）
     grid = (batch_size, num_heads)
 
     _paged_attention_decode_kernel[grid](
@@ -571,7 +574,6 @@ def paged_attention_decode_triton(
         num_kv_heads=num_kv_heads,
         head_dim=head_dim,
         block_size=block_size,
-        block_n=block_n,
         max_num_blocks=max_num_blocks,
     )
 
