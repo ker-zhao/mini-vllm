@@ -3,7 +3,7 @@
 import pytest
 import torch
 
-from minillm.attention.paged_attention import paged_attention_naive
+from minillm.attention.paged_attention_naive import paged_attention_naive
 
 
 def make_cu_seqlens(batch_size: int, num_tokens_per_seq: list[int], device) -> torch.Tensor:

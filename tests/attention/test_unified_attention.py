@@ -3,7 +3,7 @@
 import pytest
 import torch
 
-from minillm.attention.paged_attention import paged_attention_naive
+from minillm.attention.paged_attention_naive import paged_attention_naive
 from minillm.attention.paged_attention_unified import paged_attention_triton_unified
 
 pytestmark = pytest.mark.skipif(
