@@ -46,7 +46,7 @@ class QWenLMHeadModel(BaseModel):
         use_cache: bool = False,
         block_tables: torch.Tensor | None = None,
         context_lens: torch.Tensor | None = None,
-        slot_mapping: torch.Tensor | None = None,
+        cu_seqlens: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, list[tuple[torch.Tensor, torch.Tensor]] | None]:
         """
         完整的前向传播
@@ -58,7 +58,7 @@ class QWenLMHeadModel(BaseModel):
             use_cache: 是否返回 KV Cache
             block_tables: [batch_size, max_num_blocks] (paged attention)
             context_lens: [batch_size] (paged attention)
-            slot_mapping: [num_tokens] (paged attention)
+            cu_seqlens: [batch_size + 1] (paged attention, cumulative sequence lengths)
 
         Returns:
             logits: [batch_size, seq_length, vocab_size] 或 [num_tokens, vocab_size]
@@ -111,7 +111,7 @@ class QWenLMHeadModel(BaseModel):
                     use_cache=False,
                     block_tables=block_tables,
                     context_lens=context_lens,
-                    slot_mapping=slot_mapping,
+                    cu_seqlens=cu_seqlens,
                 )
             else:
                 # 传统模式
