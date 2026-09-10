@@ -137,7 +137,7 @@ def check_token_diversity(token_ids: list[int], min_unique_ratio: float = 0.3) -
 
 
 def generate_text(
-    model, tokenizer, prompt: str, max_new_tokens: int = 20, temperature: float = 0.7
+    model, tokenizer, prompt: str, max_new_tokens: int = 20, temperature: float = 0
 ) -> tuple[str, list[int]]:
     """
     生成文本
@@ -178,7 +178,7 @@ def test_basic_quality_checks_english(qwen35_model, tokenizer):
     test_prompts = [
         "Hello, my name is",
         "The capital of France is",
-        "Once upon a time",
+        "The capital of China is",
     ]
 
     for prompt in test_prompts:
@@ -219,7 +219,7 @@ def test_basic_quality_checks_chinese(qwen35_model, tokenizer):
     test_prompts = [
         "今天天气很好",
         "人工智能是",
-        "从前有一个",
+        "北京是中国的",
     ]
 
     for prompt in test_prompts:

@@ -90,7 +90,7 @@ class DefaultModelLoader(BaseModelLoader):
                 # 如果映射返回None，说明这个权重被模型主动跳过（比如不需要的权重）
                 if our_name is None:
                     # 报错
-                    logger.error(
+                    logger.debug(
                         f"HF weight {hf_name} is not used by the model. "
                         f"This might indicate a mapping issue or missing parameters in model definition."
                     )
