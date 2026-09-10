@@ -721,20 +721,10 @@ def paged_attention_triton(
     # ========================================================================
     # 第一步：统一写入 KV cache（外层统一处理）
     # ========================================================================
-    # TODO: 统一都用triton版本的
-    if is_decode:
-        # Decode 模式：使用高性能的 Triton kernel 写入
-        write_kv_to_cache_triton(
-            key, value, key_cache, value_cache, block_tables, context_lens, cu_seqlens, block_size
-        )
-    else:
-        # Prefill 模式：使用 naive 写入
-        # 注意：这里复用 paged_attention_naive 的写入逻辑
-        from minillm.attention.paged_attention import _write_kv_to_cache_naive
-
-        _write_kv_to_cache_naive(
-            key, value, key_cache, value_cache, block_tables, context_lens, cu_seqlens, block_size
-        )
+    # 统一都用triton版本的
+    write_kv_to_cache_triton(
+        key, value, key_cache, value_cache, block_tables, context_lens, cu_seqlens, block_size
+    )
 
     # ========================================================================
     # 第二步：计算 attention（cache 已写入，只做计算）
