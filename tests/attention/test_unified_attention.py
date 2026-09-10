@@ -56,10 +56,13 @@ def test_unified_attention_decode():
         num_blocks, block_size, num_kv_heads, head_dim, device=device, dtype=dtype
     )
 
-    # Block tables
-    block_tables = torch.randint(
-        0, num_blocks, (batch_size, max_num_blocks), device=device, dtype=torch.int32
-    )
+    # Block tables - 确保每个序列使用不重叠的物理块（模拟真实场景）
+    # Seq 0: blocks 0-3, Seq 1: blocks 4-7, Seq 2: blocks 8-11, Seq 3: blocks 12-15
+    block_tables = torch.zeros((batch_size, max_num_blocks), device=device, dtype=torch.int32)
+    for i in range(batch_size):
+        block_tables[i] = torch.arange(
+            i * max_num_blocks, (i + 1) * max_num_blocks, device=device, dtype=torch.int32
+        )
 
     # Context lengths (每个序列已有的 token 数)
     context_lens = torch.tensor([15, 30, 45, 50], device=device, dtype=torch.int32)
@@ -139,9 +142,12 @@ def test_unified_attention_prefill():
         num_blocks, block_size, num_kv_heads, head_dim, device=device, dtype=dtype
     )
 
-    # Block tables
-    block_tables = torch.randint(
-        0, num_blocks, (batch_size, max_num_blocks), device=device, dtype=torch.int32
+    # Block tables - 确保每个序列使用不重叠的物理块（模拟真实场景）
+    # Seq 0 使用 blocks 0-7, Seq 1 使用 blocks 8-15
+    block_tables = torch.zeros((batch_size, max_num_blocks), device=device, dtype=torch.int32)
+    block_tables[0] = torch.arange(0, max_num_blocks, device=device, dtype=torch.int32)
+    block_tables[1] = torch.arange(
+        max_num_blocks, 2 * max_num_blocks, device=device, dtype=torch.int32
     )
 
     # Context lengths (prefill 开始时为 0)
@@ -226,10 +232,13 @@ def test_unified_attention_mixed_batch():
         num_blocks, block_size, num_kv_heads, head_dim, device=device, dtype=dtype
     )
 
-    # Block tables
-    block_tables = torch.randint(
-        0, num_blocks, (batch_size, max_num_blocks), device=device, dtype=torch.int32
-    )
+    # Block tables - 确保每个序列使用不重叠的物理块（模拟真实场景）
+    # Seq 0: blocks 0-5, Seq 1: blocks 6-11, Seq 2: blocks 12-17
+    block_tables = torch.zeros((batch_size, max_num_blocks), device=device, dtype=torch.int32)
+    for i in range(batch_size):
+        block_tables[i] = torch.arange(
+            i * max_num_blocks, (i + 1) * max_num_blocks, device=device, dtype=torch.int32
+        )
 
     # cu_seqlens - 混合模式
     cu_seqlens = make_cu_seqlens(batch_size, seq_lens, device)
@@ -302,10 +311,13 @@ def test_unified_attention_gqa():
         num_blocks, block_size, num_kv_heads, head_dim, device=device, dtype=dtype
     )
 
-    # Block tables
-    block_tables = torch.randint(
-        0, num_blocks, (batch_size, max_num_blocks), device=device, dtype=torch.int32
-    )
+    # Block tables - 确保每个序列使用不重叠的物理块（模拟真实场景）
+    # Seq 0: blocks 0-3, Seq 1: blocks 4-7
+    block_tables = torch.zeros((batch_size, max_num_blocks), device=device, dtype=torch.int32)
+    for i in range(batch_size):
+        block_tables[i] = torch.arange(
+            i * max_num_blocks, (i + 1) * max_num_blocks, device=device, dtype=torch.int32
+        )
 
     # Context lengths
     context_lens = torch.tensor([25, 40], device=device, dtype=torch.int32)
