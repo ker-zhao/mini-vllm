@@ -23,6 +23,16 @@ test = [
     "pytest-xdist>=3.5.0",      # 并行测试
     "pytest-cov>=4.1.0",        # 覆盖率报告
 ]
+server = [
+    "fastapi>=0.100.0",
+    "uvicorn[standard]>=0.23.0",
+    "pydantic>=2.0.0",
+    "pyyaml>=6.0",
+    "sse-starlette>=1.6.0",     # 流式响应
+]
+
+[project.scripts]
+minillm = "minillm.cli.main:main"
 
 [build-system]
 requires = ["hatchling"]
@@ -92,8 +102,16 @@ module = [
     "torch.*",
     "safetensors.*",
     "tqdm.*",
+    "requests.*",
 ]
 ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = [
+    "examples.*",
+    "tests.*",
+]
+ignore_errors = true
 
 # pytest 配置
 [tool.pytest.ini_options]

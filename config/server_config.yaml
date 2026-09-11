@@ -1,0 +1,26 @@
+# miniLLM 服务器配置示例
+
+# 模型配置
+model:
+  path: "/path/to/model"  # 模型路径
+  device: "cuda"          # 设备: cuda 或 cpu
+  trust_remote_code: true # 是否信任远程代码
+
+# 服务器配置
+server:
+  host: "0.0.0.0"         # 监听地址
+  port: 8000              # 监听端口
+  enable_cors: true       # 是否启用 CORS
+  reload: false           # 是否启用自动重载（开发模式）
+
+# 推理配置
+inference:
+  max_concurrent: 8                # 最大并发请求数
+  max_model_len: 2048              # 最大模型长度
+  max_num_batched_tokens: 2048     # 最大批次 token 数
+  scheduling_policy: "fcfs"        # 调度策略: fcfs 或 priority
+
+# 日志配置
+logging:
+  level: "INFO"           # 日志级别: DEBUG, INFO, WARNING, ERROR
+  format: "%(asctime)s - %(name)s - %(levelname)s - %(message)s"

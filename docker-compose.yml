@@ -1,0 +1,27 @@
+version: '3.8'
+
+services:
+  minillm:
+    build: .
+    image: minillm:latest
+    container_name: minillm-server
+    ports:
+      - "8000:8000"
+    volumes:
+      - /path/to/models:/models:ro  # 挂载模型目录
+    environment:
+      - CUDA_VISIBLE_DEVICES=0
+    command: >
+      --model /models/qwen-1.8B
+      --host 0.0.0.0
+      --port 8000
+      --device cuda
+      --max-concurrent 8
+    restart: unless-stopped
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
