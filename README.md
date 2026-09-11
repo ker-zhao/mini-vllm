@@ -1,38 +1,17 @@
-# miniLLM - 高性能推理引擎
+# miniLLM
 
-一个轻量级、高性能的大语言模型推理引擎，支持 Continuous Batching 和 OpenAI 兼容 API。
+一个轻量级、高性能的大语言模型推理引擎，提供 OpenAI 兼容的 API 接口。
 
-**最新更新**: 新增 HTTP API 服务和命令行工具。
+## ✨ 核心特性
 
-## 功能特性
+- **🚀 Continuous Batching** - 动态批处理，自动管理请求队列，最大化 GPU 利用率
+- **💾 PagedAttention** - 高效的 KV Cache 管理，支持 Triton 优化内核
+- **🔌 OpenAI 兼容 API** - 完全兼容 OpenAI SDK，可直接替换 base_url
+- **📡 流式输出** - 支持 Server-Sent Events (SSE) 实时响应
+- **🛠️ 命令行工具** - 一行命令启动推理服务
+- **🐳 Docker 支持** - 开箱即用的容器化部署
 
-### 核心推理引擎
-- ✅ **Continuous Batching** - 动态批处理，自动管理请求队列
-- ✅ **PagedAttention** - 高效的 KV Cache 管理
-- ✅ **多种采样策略** - Greedy, Temperature, Top-K, Top-P
-- ✅ **流式生成** - 支持 Server-Sent Events (SSE)
-- ✅ **调度策略** - FCFS 和优先级调度
-
-### HTTP API 服务
-- ✅ **OpenAI 兼容 API** - 可直接替换 OpenAI SDK
-- ✅ **Chat Completions API** - `/v1/chat/completions`
-- ✅ **Completions API** - `/v1/completions`
-- ✅ **流式输出** - 支持 SSE 流式响应
-- ✅ **自动 API 文档** - Swagger UI
-
-### 模型支持
-- ✅ **SafeTensors** 和 PyTorch 格式
-- ✅ **流式加载** - 避免内存峰值
-- ✅ **分片模型** - 自动处理大模型
-- ✅ **灵活映射** - 自动权重名称转换
-
-## 已支持的模型
-
-- **QWenLMHeadModel** - Qwen1 系列模型
-- **Qwen2ForCausalLM** - Qwen2 系列模型（待测试）
-- **LlamaForCausalLM** - Llama 系列模型（待测试）
-
-## 快速开始
+## 🚀 快速开始
 
 ### 安装
 
@@ -41,23 +20,20 @@
 git clone https://github.com/yourusername/miniLLM.git
 cd miniLLM
 
-# 安装基础依赖
+# 安装核心依赖
 pip install -e .
 
-# 安装服务器依赖
+# 安装服务器组件（可选）
 pip install -e ".[server]"
-
-# 安装开发依赖（可选）
-pip install -e ".[dev]"
 ```
 
-### 启动 HTTP 服务
+### 启动服务
 
 ```bash
 # 基本启动
 minillm serve --model /path/to/model
 
-# 完整参数
+# 完整参数示例
 minillm serve \
     --model /path/to/qwen-1.8B \
     --host 0.0.0.0 \
@@ -93,7 +69,7 @@ print(response.choices[0].message.content)
 # 流式输出
 stream = client.chat.completions.create(
     model="qwen",
-    messages=[{"role": "user", "content": "Write a story"}],
+    messages=[{"role": "user", "content": "讲个故事"}],
     stream=True
 )
 
@@ -102,162 +78,81 @@ for chunk in stream:
         print(chunk.choices[0].delta.content, end="")
 ```
 
-更多示例请查看 [API 使用指南](docs/API_GUIDE.md)。
+**更多示例**: 查看 [快速开始指南](docs/QUICKSTART.md) 和 [API 使用指南](docs/API_GUIDE.md)
 
-### 基本使用 - 模型加载
+## 📋 支持的模型
 
-```python
-from minillm import load_model
+- **Qwen 系列** - Qwen1, Qwen2 (已测试 Qwen-1.8B)
+- **Llama 系列** - Llama, Llama2, Llama3 (待测试)
+- 支持 SafeTensors 和 PyTorch 格式
+- 自动处理模型分片和权重映射
 
-# 加载模型
-model = load_model(
-    model_path="/path/to/model",
-    device="cuda",  # 或 "cpu"
-)
+## 🏗️ 架构概览
 
-# 模型已加载，可以进行推理
-print(f"模型参数量: {sum(p.numel() for p in model.parameters()) / 1e9:.2f}B")
+```
+用户请求
+    ↓
+FastAPI HTTP 服务
+    ↓
+InferenceService (参数验证、统计)
+    ↓
+Engine (调度器 + 执行器)
+    ↓
+ModelRunner (Continuous Batching)
+    ↓
+Model (PagedAttention)
+    ↓
+响应 (JSON/SSE 流式)
 ```
 
-### 基本使用 - 文本生成
-
-```python
-import torch
-from minillm import load_model
-from minillm.generation import Generator, GenerationRequest
-from minillm.tokenizer import TokenizerWrapper
-
-# 加载模型和 tokenizer
-model = load_model(model_path="/path/to/model", device="cpu")
-model.eval()
-
-tokenizer = TokenizerWrapper(model_path="/path/to/model")
-generator = Generator(model, device="cpu")
-
-# 创建生成请求
-prompt = "Hello, world!"
-prompt_ids = torch.tensor(tokenizer.encode(prompt))
-
-request = GenerationRequest(
-    prompt=prompt,
-    prompt_token_ids=prompt_ids,
-    max_tokens=50,
-    temperature=0.7,
-    top_p=0.9,
-)
-
-# 生成文本
-sequence = generator.generate(request, verbose=True)
-generated_text = tokenizer.decode(sequence.generated_token_ids)
-
-print(f"Generated: {generated_text}")
-```
-
-### 采样策略示例
-
-```python
-# 贪婪采样（确定性）
-request = GenerationRequest(
-    prompt=prompt,
-    prompt_token_ids=prompt_ids,
-    max_tokens=50,
-    temperature=0.0,  # 贪婪
-)
-
-# Temperature 采样
-request = GenerationRequest(
-    prompt=prompt,
-    prompt_token_ids=prompt_ids,
-    max_tokens=50,
-    temperature=0.8,
-)
-
-# Top-K 采样
-request = GenerationRequest(
-    prompt=prompt,
-    prompt_token_ids=prompt_ids,
-    max_tokens=50,
-    temperature=0.8,
-    top_k=50,
-)
-
-# Top-P (Nucleus) 采样
-request = GenerationRequest(
-    prompt=prompt,
-    prompt_token_ids=prompt_ids,
-    max_tokens=50,
-    temperature=0.8,
-    top_p=0.95,
-)
-```
-
-## 项目结构
-
+**项目结构**:
 ```
 minillm/
-├── cli/                        # 命令行工具
-│   ├── main.py                # CLI 入口
-│   └── serve.py               # 服务启动命令
-├── server/                     # HTTP 服务
-│   ├── app.py                 # FastAPI 应用
-│   ├── routes.py              # API 路由
-│   └── schemas.py             # Pydantic 模型
-├── service/                    # 服务层
-│   ├── model_manager.py       # 模型管理器
-│   └── inference_service.py   # 推理服务封装
-├── core/                       # 核心引擎
-│   └── model_runner.py        # 模型执行器
-├── scheduler/                  # 调度器
-│   ├── scheduler.py           # 调度器实现
-│   └── policy.py              # 调度策略
-├── attention/                  # 注意力机制
-│   ├── paged_attention.py     # PagedAttention
-│   └── triton_*.py            # Triton 优化内核
-├── generation/                 # 生成逻辑
-│   ├── request.py             # 请求抽象
-│   ├── sequence.py            # 序列抽象
-│   └── sampler.py             # 采样器
-├── models/                     # 模型实现
-│   ├── qwen.py                # Qwen 模型
-│   ├── qwen2.py               # Qwen2 模型
-│   └── llama.py               # Llama 模型
-├── model_loader/               # 模型加载
-│   └── default_loader.py      # 加载器实现
-└── engine.py                   # 推理引擎
+├── cli/                  # 命令行工具
+├── server/               # HTTP API 服务
+├── service/              # 服务层封装
+├── core/                 # 核心推理引擎
+├── scheduler/            # 请求调度器
+├── attention/            # PagedAttention 实现
+├── generation/           # 文本生成逻辑
+├── models/               # 模型实现 (Qwen, Llama)
+├── model_loader/         # 模型加载器
+└── engine.py             # 推理引擎入口
 ```
 
-## 设计亮点
+## 📚 文档
 
-### 1. Continuous Batching
+- **[快速开始指南](docs/QUICKSTART.md)** - 5 分钟上手
+- **[API 使用指南](docs/API_GUIDE.md)** - 完整的 API 文档和示例
+- **[部署指南](docs/DEPLOYMENT.md)** - 生产环境部署最佳实践
+- **[实现总结](docs/IMPLEMENTATION_SUMMARY.md)** - 技术架构和实现细节
 
-动态批处理技术，自动管理请求队列：
+## 🎯 性能特性
+
+### Continuous Batching
+
+动态批处理技术，实现高效的请求管理：
 - 短请求完成后立即释放资源
-- 新请求可以立即加入批次
-- 最大化 GPU 利用率
+- 新请求可以立即加入当前批次
+- 自动平衡吞吐量和延迟
 
-### 2. PagedAttention
+### PagedAttention
 
-高效的 KV Cache 管理：
-- 分页存储，避免内存碎片
-- 支持动态增长
+分页式 KV Cache 管理：
+- 避免内存碎片和预分配浪费
+- 支持动态序列长度
 - Triton 优化的高性能内核
 
-### 3. OpenAI 兼容 API
+## 🌐 API 端点
 
-完全兼容 OpenAI API 格式：
-- 可直接替换 OpenAI SDK 的 base_url
-- 支持现有工具和框架集成
-- 标准化的请求和响应格式
+- `POST /v1/chat/completions` - Chat API（OpenAI 兼容）
+- `POST /v1/completions` - 文本补全 API
+- `GET /v1/models` - 获取可用模型列表
+- `GET /health` - 健康检查
+- `GET /stats` - 服务统计信息
+- `GET /docs` - Swagger API 文档
 
-### 4. 灵活的调度策略
-
-支持多种调度策略：
-- **FCFS** (先来先服务) - 公平调度
-- **Priority** (优先级) - 支持请求优先级
-
-## 测试
-
-运行所有测试：
+## 🧪 测试
 
 ```bash
 # 运行所有测试
@@ -266,82 +161,72 @@ pytest tests/ -v
 # 只运行快速测试（跳过模型加载）
 pytest tests/ -m "not slow" -v
 
-# 运行生成逻辑测试
-pytest tests/test_generation.py -v
-
-# 运行特定测试
-pytest tests/test_generation.py::test_greedy_generation -v -s
-```
-
-预期输出：
-```
-============================================================
-✅ 所有测试通过！
-============================================================
-```
-
-## 代码质量检查
-
-项目配置了 Ruff 和 mypy 进行代码检查：
-
-```bash
-# 运行 linter 检查
+# 代码质量检查
 ruff check .
-
-# 自动修复问题
-ruff check . --fix
-
-# 格式化代码
 ruff format .
-
-# 类型检查
 mypy .
 
-# 运行所有检查（pre-commit）
+# 运行 pre-commit 检查
 pre-commit run --all-files
 ```
 
-Git commit 时会自动运行这些检查。
+## 📦 部署
 
-## 性能
+### Docker 部署
 
-在 Qwen-1.8B 模型上的测试结果：
+```bash
+# 构建镜像
+docker build -t minillm:latest .
 
-- **参数量**: 1.84B
-- **加载时间**: ~8秒（CPU，SafeTensors）
-- **内存占用**: ~7GB（float32）
+# 运行容器
+docker run -p 8000:8000 \
+    -v /path/to/models:/models \
+    minillm:latest \
+    --model /models/qwen-1.8B
+```
 
-## Week 9 简化说明
+### Docker Compose
 
-本实现是 Week 9 的简化版本，专注于核心功能：
+```bash
+docker-compose up -d
+```
 
-- ✅ 已实现：模型加载、权重管理、基础架构
-- ✅ 已实现：Qwen1 完整 forward 实现 (Week 9)
-- ✅ 已实现：Request/Sequence 抽象、采样策略、生成逻辑 (Week 10)
-- ⏸️ 未实现：KV Cache 优化（Week 11）
-- ⏸️ 未实现：真正的批量并行处理（Week 11）
-- ⏸️ 未实现：Continuous Batching（Week 11）
-- ⏸️ 未实现：HF Hub 自动下载（需手动下载）
-- ⏸️ 未实现：完整的分布式支持（Week 13）
+详细的部署说明请参考 [部署指南](docs/DEPLOYMENT.md)。
 
-## 下一步计划
+## 📊 项目状态
 
-### Week 11（推理优化）
-- [ ] 实现 KV Cache（5-10x 速度提升）
-- [ ] 真正的批量并行处理
-- [ ] Continuous Batching
-- [ ] Flash Attention 集成
+### ✅ 已完成
 
-### Week 13（分布式）
-- [ ] 实现 Tensor Parallelism
-- [ ] 支持多 GPU 推理
+- HTTP API 服务（OpenAI 兼容）
+- 命令行工具
+- Continuous Batching
+- PagedAttention
+- 流式输出（SSE）
+- 多种采样策略（Greedy, Temperature, Top-K, Top-P）
+- 调度策略（FCFS, Priority）
+- Docker 部署支持
 
-## 参考文档
+### 🚧 计划中
 
-- [model_manager_implementation_plan.md](../week9/model_manager_implementation_plan.md) - 详细实施计划
-- [model_loader_design.md](../week9/model_loader_design.md) - 架构设计
-- [model_loader_technical_decisions.md](../week9/model_loader_technical_decisions.md) - 技术决策
+- 认证中间件
+- 多模型管理和热加载
+- WebSocket 支持
+- Tensor Parallelism（多 GPU 支持）
+- 模型量化集成
+- Flash Attention 优化
 
-## License
+## 🤝 贡献
 
-本项目仅用于学习目的。
+欢迎提交 Issue 和 Pull Request！
+
+## 📄 许可证
+
+本项目仅用于学习和研究目的。
+
+---
+
+**快速链接**:
+- 📖 [快速开始](docs/QUICKSTART.md)
+- 🔌 [API 文档](docs/API_GUIDE.md)
+- 🚀 [部署指南](docs/DEPLOYMENT.md)
+- 💡 [技术细节](docs/IMPLEMENTATION_SUMMARY.md)
