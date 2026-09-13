@@ -1,5 +1,8 @@
 """Tokenizer wrapper for HuggingFace tokenizers."""
 
+import json
+from pathlib import Path
+
 from transformers import AutoTokenizer
 
 
@@ -13,6 +16,30 @@ class TokenizerWrapper:
         self.bos_token_id = self.tokenizer.bos_token_id
         self.eos_token_id = self.tokenizer.eos_token_id
         self.pad_token_id = self.tokenizer.pad_token_id
+
+        # 如果 tokenizer 没有 eos_token_id，尝试从 generation_config.json 加载
+        if self.eos_token_id is None:
+            generation_config_path = Path(model_path) / "generation_config.json"
+            if generation_config_path.exists():
+                with generation_config_path.open() as f:
+                    generation_config = json.load(f)
+                    if "eos_token_id" in generation_config:
+                        self.eos_token_id = generation_config["eos_token_id"]
+                        # 如果是列表，取第一个
+                        if isinstance(self.eos_token_id, list):
+                            self.eos_token_id = self.eos_token_id[0]
+
+        # 同样处理 pad_token_id
+        if self.pad_token_id is None and self.eos_token_id is not None:
+            # 很多模型使用 eos_token 作为 pad_token
+            generation_config_path = Path(model_path) / "generation_config.json"
+            if generation_config_path.exists():
+                with generation_config_path.open() as f:
+                    generation_config = json.load(f)
+                    if "pad_token_id" in generation_config:
+                        self.pad_token_id = generation_config["pad_token_id"]
+                        if isinstance(self.pad_token_id, list):
+                            self.pad_token_id = self.pad_token_id[0]
 
     def encode(self, text: str, add_special_tokens: bool = True) -> list[int]:
         """将文本编码为 token IDs"""

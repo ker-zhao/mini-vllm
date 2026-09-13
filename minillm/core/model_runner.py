@@ -91,8 +91,10 @@ class ModelRunner:
                 batch_input_ids, batch_past_key_values
             )
 
-        # 3. 批量采样
-        sampled_token_ids, logprobs = self._sample_batch(logits, request_ids)
+        # 3. 批量采样（传递 running_sequences 以获取采样参数）
+        sampled_token_ids, logprobs = self._sample_batch(
+            logits, request_ids, self.running_sequences
+        )
 
         # 4. 整理 KV Cache
         kv_caches = self._organize_kv_caches(new_past_key_values, request_ids)
@@ -141,7 +143,9 @@ class ModelRunner:
             logits_list.append(seq_logits.unsqueeze(0))  # [1, num_tokens, vocab_size]
             token_idx += num_tokens
 
-        sampled_token_ids, logprobs = self._sample_batch(logits_list, request_ids)
+        sampled_token_ids, logprobs = self._sample_batch(
+            logits_list, request_ids, self.running_sequences
+        )
 
         return ModelRunnerOutput(
             sampled_token_ids=sampled_token_ids,
@@ -336,7 +340,10 @@ class ModelRunner:
         return logits_list, new_past_kv_list
 
     def _sample_batch(
-        self, logits_list: list[torch.Tensor], request_ids: list[str]
+        self,
+        logits_list: list[torch.Tensor],
+        request_ids: list[str],
+        running_sequences: dict[str, Sequence],
     ) -> tuple[dict[str, int], dict[str, float]]:
         """
         批量采样
@@ -344,6 +351,7 @@ class ModelRunner:
         Args:
             logits_list: 每个请求的 logits [1, seq_len, vocab_size]
             request_ids: 请求 ID 列表
+            running_sequences: 运行中的序列字典，用于获取采样参数
 
         Returns:
             (sampled_token_ids, logprobs)
@@ -355,14 +363,16 @@ class ModelRunner:
             # 获取最后一个 token 的 logits
             next_token_logits = logits[0, -1, :]  # [vocab_size]
 
-            # 采样
-            # 从 scheduler.running 获取原始请求的采样参数
-            # 简化：这里直接使用默认参数，实际应该传递请求的采样参数
+            # 获取该序列对应的请求参数
+            sequence = running_sequences[request_id]
+            request = sequence.request
+
+            # 使用请求中的实际采样参数
             token_id = self.sampler.sample(
                 next_token_logits,
-                temperature=1.0,  # 将在后续版本中从 request 获取
-                top_k=-1,
-                top_p=1.0,
+                temperature=request.temperature,
+                top_k=request.top_k,
+                top_p=request.top_p,
             )
 
             # 计算 logprob

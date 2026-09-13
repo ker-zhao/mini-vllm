@@ -1,10 +1,14 @@
 """Sequence state for text generation."""
 
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 import torch
 
 from minillm.attention.block_table import BlockTable
+
+if TYPE_CHECKING:
+    from minillm.generation.request import GenerationRequest
 
 
 @dataclass
@@ -22,6 +26,7 @@ class Sequence:
         past_key_values: KV Cache，每层的 (key, value) tuple（传统方式）
         num_computed_tokens: 已计算的 token 数（包括 prompt）
         block_table: Paged Attention 的 block table（新方式）
+        request: 原始请求对象（用于获取采样参数等）
     """
 
     request_id: str
@@ -33,6 +38,7 @@ class Sequence:
     past_key_values: list[tuple[torch.Tensor, torch.Tensor]] | None = None
     num_computed_tokens: int = 0
     block_table: BlockTable | None = None
+    request: "GenerationRequest | None" = None
 
     @property
     def all_token_ids(self) -> torch.Tensor:

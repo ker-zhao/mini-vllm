@@ -159,6 +159,7 @@ class Scheduler:
                 request_id=request.request_id,
                 prompt_token_ids=request.prompt_token_ids,
                 num_computed_tokens=0,
+                request=request,  # 保存对原始请求的引用
             )
 
             # 如果启用 Paged Attention，分配 blocks
