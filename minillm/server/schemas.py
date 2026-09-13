@@ -95,7 +95,7 @@ class CompletionRequest(BaseModel):
     prompt: str | list[str] = Field(..., description="输入提示")
     max_tokens: int = Field(default=128, ge=1, le=2048, description="最大生成 token 数")
     temperature: float = Field(default=1.0, ge=0, le=2.0, description="温度参数")
-    top_p: float = Field(default=1.0, ge=0, le=1.0, description="Top-p 采样")
+    top_p: float = Field(default=0.95, ge=0, le=1.0, description="Top-p 采样")
     top_k: int = Field(default=-1, ge=-1, description="Top-k 采样")
     stream: bool = Field(default=False, description="是否流式输出")
     stop: str | list[str] | None = Field(default=None, description="停止字符串")

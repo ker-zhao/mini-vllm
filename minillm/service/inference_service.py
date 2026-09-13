@@ -256,7 +256,7 @@ class InferenceService:
         prompts: list[str],
         max_tokens: int = 128,
         temperature: float = 1.0,
-        top_p: float = 1.0,
+        top_p: float = 0.95,
         top_k: int = -1,
     ) -> list[dict]:
         """
