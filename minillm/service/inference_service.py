@@ -64,7 +64,10 @@ class InferenceService:
         )
 
         # 创建引擎
-        self.engine = Engine(model, scheduler_config=scheduler_config, device=device)
+        # 传递 model.config 给 Engine，以便 Scheduler 可以初始化 BlockManager
+        self.engine = Engine(
+            model, scheduler_config=scheduler_config, device=device, model_config=model.config
+        )
 
         # 统计信息
         self._total_requests = 0

@@ -26,12 +26,14 @@ class Engine:
         model: BaseModel,
         scheduler_config: SchedulerConfig | None = None,
         device: str = "cuda",
+        model_config=None,
     ):
         """
         Args:
             model: 语言模型
             scheduler_config: 调度器配置（None 使用默认配置）
             device: 设备（cuda/cpu）
+            model_config: 模型配置（用于 PagedAttention 的 BlockManager 初始化）
         """
         self.model = model
         self.device = device
@@ -40,7 +42,7 @@ class Engine:
         if scheduler_config is None:
             scheduler_config = SchedulerConfig()
 
-        self.scheduler = Scheduler(scheduler_config)
+        self.scheduler = Scheduler(scheduler_config, model_config=model_config)
         self.model_runner = ModelRunner(model, device=device)
 
     def generate(self, request: GenerationRequest) -> Sequence:

@@ -20,7 +20,7 @@ class ChatCompletionRequest(BaseModel):
     """Chat Completion 请求"""
 
     model: str = Field(..., description="模型名称")
-    messages: list[ChatMessage] = Field(..., description="对话历史")
+    messages: list[ChatMessage] = Field(..., min_length=1, description="对话历史")
     max_tokens: int = Field(default=128, ge=1, le=2048, description="最大生成 token 数")
     temperature: float = Field(default=1.0, ge=0, le=2.0, description="温度参数")
     top_p: float = Field(default=1.0, ge=0, le=1.0, description="Top-p 采样")

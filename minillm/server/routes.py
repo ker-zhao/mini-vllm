@@ -5,7 +5,7 @@ import time
 from fastapi import APIRouter, HTTPException
 from sse_starlette.sse import EventSourceResponse
 
-from minillm.server.app import get_inference_service, get_model_manager
+from minillm.server.dependencies import get_inference_service, get_model_manager
 from minillm.server.schemas import (
     ChatCompletionRequest,
     ChatCompletionResponse,
