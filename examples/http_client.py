@@ -3,18 +3,18 @@ import openai
 # 配置客户端
 client = openai.OpenAI(base_url="http://localhost:8000/v1", api_key="dummy")
 
-# # Chat Completion
-# response = client.chat.completions.create(
-#     model="qwen",
-#     messages=[
-#         {"role": "system", "content": "You are a helpful assistant."},
-#         {"role": "user", "content": "中国的首都是什么？"}
-#     ],
-#     max_tokens=100,
-#     temperature=0.7
-# )
+# Chat Completion
+response = client.chat.completions.create(
+    model="qwen",
+    messages=[
+        {"role": "system", "content": "You are a helpful assistant."},
+        {"role": "user", "content": "中国的首都是什么？"},
+    ],
+    max_tokens=100,
+    temperature=0.2,
+)
 
-# print(response.choices[0].message.content)
+print(response.choices[0].message.content)
 
 # # 流式输出
 # stream = client.chat.completions.create(
@@ -30,7 +30,7 @@ client = openai.OpenAI(base_url="http://localhost:8000/v1", api_key="dummy")
 
 # Completion
 response = client.completions.create(
-    model="qwen-1.8b", prompt="中国的首都是", max_tokens=100, temperature=0.0
+    model="qwen-1.8b", prompt="北京是", max_tokens=100, temperature=0.2
 )
 
 print(response.choices[0].text)

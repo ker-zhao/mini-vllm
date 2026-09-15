@@ -15,13 +15,18 @@ import requests
 @pytest.fixture(scope="module")
 def model_path():
     """获取模型路径"""
-    # 尝试几个可能的位置
+    # 固定模型路径
+    fixed_path = "/home/ker/.cache/huggingface/hub/models--Qwen--Qwen-1_8B/snapshots/fa6e214ccbbc6a55235c26ef406355b6bfdf5eed"
+
+    if Path(fixed_path).exists() and (Path(fixed_path) / "config.json").exists():
+        return fixed_path
+
+    # 如果固定路径不存在，尝试备用路径
     possible_paths = [
         "qwen-1.8B",
         "Qwen/Qwen-1_8B",
     ]
 
-    # 检查直接路径
     for path in possible_paths:
         if Path(path).exists() and (Path(path) / "config.json").exists():
             return path
@@ -29,14 +34,12 @@ def model_path():
     # 检查 HuggingFace 缓存目录
     hf_base = Path.home() / ".cache/huggingface/hub/models--Qwen--Qwen-1_8B"
     if hf_base.exists():
-        # 找到 snapshots 下的第一个目录
         snapshots_dir = Path(hf_base) / "snapshots"
         if snapshots_dir.exists():
             for snapshot in snapshots_dir.iterdir():
                 if snapshot.is_dir() and (snapshot / "config.json").exists():
                     return str(snapshot)
 
-    # 如果都不存在，返回错误提示
     pytest.skip("未找到 qwen-1.8B 模型，请先下载模型")
 
 
