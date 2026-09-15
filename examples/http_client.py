@@ -18,17 +18,17 @@ client = openai.OpenAI(base_url="http://localhost:8000/v1", api_key="dummy")
 # print("#" * 60)
 
 # 流式输出
-stream = client.chat.completions.create(
-    model="qwen",
-    messages=[{"role": "user", "content": "中国的首都是"}],
-    stream=True,
-    temperature=0.0,
-)
+# stream = client.chat.completions.create(
+#     model="qwen",
+#     messages=[{"role": "user", "content": "中国的首都是"}],
+#     stream=True,
+#     temperature=0.0,
+# )
 
-for chunk in stream:
-    if chunk.choices[0].delta.content:
-        print(chunk.choices[0].delta.content, end="")
-print("\n" + "#" * 60)
+# for chunk in stream:
+#     if chunk.choices[0].delta.content:
+#         print(chunk.choices[0].delta.content, end="")
+# print("\n" + "#" * 60)
 
 # # Completion
 # response = client.completions.create(
