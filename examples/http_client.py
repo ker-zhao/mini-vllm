@@ -19,7 +19,10 @@ client = openai.OpenAI(base_url="http://localhost:8000/v1", api_key="dummy")
 
 # 流式输出
 stream = client.chat.completions.create(
-    model="qwen", messages=[{"role": "user", "content": "中国的首都是"}], stream=True
+    model="qwen",
+    messages=[{"role": "user", "content": "中国的首都是"}],
+    stream=True,
+    temperature=0.0,
 )
 
 for chunk in stream:
@@ -37,7 +40,12 @@ print("\n" + "#" * 60)
 
 # Completion steam
 
-stream = client.completions.create(model="qwen-1.8b", prompt="中国的首都是", stream=True)
+stream = client.completions.create(
+    model="qwen-1.8b",
+    prompt="中国的首都是",
+    stream=True,
+    temperature=0.0,
+)
 
 for chunk in stream:
     if chunk.choices[0].text:

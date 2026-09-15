@@ -371,12 +371,22 @@ class ModelRunner:
             sequence = running_sequences[request_id]
             request = sequence.request
 
-            # 使用请求中的实际采样参数
+            # 使用请求中的实际采样参数，如果没有 request 则使用默认值
+            if request is not None:
+                temperature = request.temperature
+                top_k = request.top_k
+                top_p = request.top_p
+            else:
+                # 默认采样参数
+                temperature = 1.0
+                top_k = -1
+                top_p = 1.0
+
             token_id = self.sampler.sample(
                 next_token_logits,
-                temperature=request.temperature,
-                top_k=request.top_k,
-                top_p=request.top_p,
+                temperature=temperature,
+                top_k=top_k,
+                top_p=top_p,
             )
 
             # 计算 logprob

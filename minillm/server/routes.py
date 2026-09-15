@@ -18,6 +18,7 @@ from minillm.server.schemas import (
     CompletionRequest,
     CompletionResponse,
     CompletionResponseChoice,
+    CompletionStreamResponse,
     HealthResponse,
     ModelCard,
     ModelList,
@@ -174,6 +175,66 @@ async def _stream_chat_completion(
     yield {"data": "[DONE]"}
 
 
+async def _stream_completion(
+    inference_service,
+    request_data: CompletionRequest,
+    prompt: str,
+    model_name: str,
+):
+    """流式 completion 生成器"""
+    request_id = f"cmpl-{int(time.time() * 1000)}"
+    created = int(time.time())
+
+    # 生成 tokens
+    for chunk in inference_service.generate_stream(
+        prompt=prompt,
+        max_tokens=request_data.max_tokens,
+        temperature=request_data.temperature,
+        top_p=request_data.top_p,
+        top_k=request_data.top_k,
+        stop_tokens=None,
+        request_id=request_id,
+    ):
+        if chunk["finish_reason"] is None:
+            # 正常 token
+            text = chunk["token_text"]
+            if request_data.echo and chunk.get("is_first_token", False):
+                # 如果是第一个 token 且需要 echo，包含 prompt
+                text = prompt + text
+
+            stream_chunk = CompletionStreamResponse(
+                id=request_id,
+                created=created,
+                model=model_name,
+                choices=[
+                    CompletionResponseChoice(
+                        index=0,
+                        text=text,
+                        finish_reason=None,
+                    )
+                ],
+            )
+            yield {"data": stream_chunk.model_dump_json()}
+        else:
+            # 最后一个 chunk
+            final_chunk = CompletionStreamResponse(
+                id=request_id,
+                created=created,
+                model=model_name,
+                choices=[
+                    CompletionResponseChoice(
+                        index=0,
+                        text="",
+                        finish_reason=chunk["finish_reason"],
+                    )
+                ],
+            )
+            yield {"data": final_chunk.model_dump_json()}
+
+    # 结束标记
+    yield {"data": "[DONE]"}
+
+
 def _messages_to_prompt(messages: list[ChatMessage]) -> str:
     """将消息列表转换为 prompt"""
     prompt_parts = []
@@ -198,6 +259,8 @@ def _messages_to_prompt(messages: list[ChatMessage]) -> str:
 async def completions(request: CompletionRequest):
     """
     Completion API (OpenAI compatible)
+
+    支持流式和非流式输出
     """
     try:
         inference_service = get_inference_service()
@@ -205,6 +268,22 @@ async def completions(request: CompletionRequest):
 
         # 处理单个或批量 prompt
         prompts = [request.prompt] if isinstance(request.prompt, str) else request.prompt
+
+        # 流式输出只支持单个 prompt
+        if request.stream:
+            if len(prompts) > 1:
+                raise HTTPException(
+                    status_code=400, detail="Stream mode does not support batch prompts"
+                )
+
+            return EventSourceResponse(
+                _stream_completion(
+                    inference_service=inference_service,
+                    request_data=request,
+                    prompt=prompts[0],
+                    model_name=model_manager.model_name,
+                )
+            )
 
         if len(prompts) > 1:
             # 批量处理

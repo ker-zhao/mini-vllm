@@ -140,25 +140,37 @@ class TestAppState:
 
     def test_get_model_manager_not_initialized(self):
         """测试未初始化时获取模型管理器"""
-        from minillm.server.dependencies import AppState, get_model_manager
+        from minillm.server.dependencies import app_state, get_model_manager
 
-        # 创建新的 state 实例
-        original_state = AppState()
-        original_state.model_manager = None
+        # 保存原始状态
+        original_manager = app_state.model_manager
 
-        with pytest.raises(RuntimeError, match="Model manager not initialized"):
-            get_model_manager()
+        try:
+            # 设置为未初始化状态
+            app_state.model_manager = None
+
+            with pytest.raises(RuntimeError, match="Model manager not initialized"):
+                get_model_manager()
+        finally:
+            # 恢复原始状态
+            app_state.model_manager = original_manager
 
     def test_get_inference_service_not_initialized(self):
         """测试未初始化时获取推理服务"""
-        from minillm.server.dependencies import AppState, get_inference_service
+        from minillm.server.dependencies import app_state, get_inference_service
 
-        # 创建新的 state 实例
-        original_state = AppState()
-        original_state.inference_service = None
+        # 保存原始状态
+        original_service = app_state.inference_service
 
-        with pytest.raises(RuntimeError, match="Inference service not initialized"):
-            get_inference_service()
+        try:
+            # 设置为未初始化状态
+            app_state.inference_service = None
+
+            with pytest.raises(RuntimeError, match="Inference service not initialized"):
+                get_inference_service()
+        finally:
+            # 恢复原始状态
+            app_state.inference_service = original_service
 
 
 class TestCLI:

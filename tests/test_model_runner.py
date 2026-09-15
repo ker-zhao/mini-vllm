@@ -4,6 +4,7 @@ import pytest
 import torch
 
 from minillm.core import ModelRunner, ModelRunnerOutput
+from minillm.generation.request import GenerationRequest
 from minillm.generation.sequence import Sequence
 from minillm.models.base_model import BaseModel
 from minillm.scheduler.scheduler_output import ScheduledRequest, SchedulerOutput
@@ -112,10 +113,22 @@ def model_runner(mock_model):
 
 def create_sequence(request_id: str, prompt_len: int, num_generated: int = 0) -> Sequence:
     """辅助函数：创建测试序列"""
+    # 创建默认的 GenerationRequest
+    request = GenerationRequest(
+        prompt="test prompt",
+        prompt_token_ids=torch.arange(prompt_len),
+        max_tokens=100,
+        temperature=1.0,
+        top_p=1.0,
+        top_k=-1,
+        request_id=request_id,
+    )
+
     sequence = Sequence(
         request_id=request_id,
         prompt_token_ids=torch.arange(prompt_len),
         num_computed_tokens=0,
+        request=request,
     )
 
     # 模拟已生成的 tokens

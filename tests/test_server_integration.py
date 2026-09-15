@@ -1,17 +1,116 @@
 """
 集成测试：测试完整的服务端到端流程
 
-需要先启动服务器：
-    minillm serve --model /path/to/model --port 8000
+自动启动服务器进行测试
 """
+
+import subprocess
+import time
+from pathlib import Path
 
 import pytest
 
 
+@pytest.fixture(scope="module")
+def model_path():
+    """获取模型路径"""
+    # 固定模型路径
+    fixed_path = "/home/ker/.cache/huggingface/hub/models--Qwen--Qwen-1_8B/snapshots/fa6e214ccbbc6a55235c26ef406355b6bfdf5eed"
+
+    if Path(fixed_path).exists() and (Path(fixed_path) / "config.json").exists():
+        return fixed_path
+
+    pytest.skip("未找到 qwen-1.8B 模型")
+
+
+@pytest.fixture(scope="module")
+def server_process(model_path):
+    """启动服务器进程"""
+    port = 8767  # 使用不同端口避免与其他测试冲突
+    import requests
+
+    # 启动服务器
+    cmd = [
+        "minillm",
+        "serve",
+        "--model",
+        model_path,
+        "--host",
+        "127.0.0.1",
+        "--port",
+        str(port),
+        "--device",
+        "cuda",
+        "--max-concurrent",
+        "4",
+    ]
+
+    print(f"\n启动测试服务器: {' '.join(cmd)}")
+    process = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,  # 合并 stderr 到 stdout
+        text=True,
+        bufsize=1,  # 行缓冲
+    )
+
+    # 等待服务器启动
+    base_url = f"http://127.0.0.1:{port}"
+    max_wait = 120  # 增加到 120 秒，因为需要加载模型
+    start_time = time.time()
+
+    print("等待服务器启动...", end="", flush=True)
+    server_ready = False
+
+    while time.time() - start_time < max_wait:
+        try:
+            response = requests.get(f"{base_url}/health", timeout=2)
+            if response.status_code == 200:
+                print(" ✓")
+                print(f"服务器已启动: {base_url}")
+                server_ready = True
+                break
+        except requests.exceptions.RequestException:
+            pass
+
+        # 检查进程是否已退出
+        if process.poll() is not None:
+            stdout, _ = process.communicate()
+            print("\n服务器进程异常退出!")
+            print(f"输出:\n{stdout}")
+            pytest.fail("服务器进程异常退出")
+
+        time.sleep(2)
+        print(".", end="", flush=True)
+
+    if not server_ready:
+        # 超时，尝试获取进程输出
+        process.terminate()
+        try:
+            stdout, _ = process.communicate(timeout=5)
+            print(f"\n服务器启动超时，进程输出:\n{stdout}")
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+        pytest.fail("服务器启动超时")
+
+    yield base_url
+
+    # 清理：关闭服务器
+    print("\n关闭测试服务器...")
+    process.terminate()
+    try:
+        process.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+    print("服务器已关闭")
+
+
 @pytest.fixture
-def base_url():
+def base_url(server_process):
     """API 基础 URL"""
-    return "http://localhost:8000"
+    return server_process
 
 
 @pytest.fixture
@@ -25,6 +124,7 @@ def client(base_url):
     )
 
 
+@pytest.mark.slow
 class TestServerIntegration:
     """服务器集成测试"""
 
@@ -137,9 +237,9 @@ class TestServerIntegration:
 
     def test_error_handling(self, client):
         """测试错误处理"""
-        from openai import BadRequestError
+        from openai import UnprocessableEntityError
 
-        with pytest.raises(BadRequestError):
+        with pytest.raises(UnprocessableEntityError):
             # 无效的参数应该抛出异常
             client.chat.completions.create(
                 model="test",
@@ -162,7 +262,7 @@ class TestServerIntegration:
                 "max_tokens": 10000,  # 超过限制
             },
         )
-        assert response.status_code == 400
+        assert response.status_code == 422  # Pydantic 验证错误返回 422
 
         # 测试无效的 temperature
         response = requests.post(
@@ -173,7 +273,7 @@ class TestServerIntegration:
                 "temperature": -1,  # 无效值
             },
         )
-        assert response.status_code == 400
+        assert response.status_code == 422  # Pydantic 验证错误返回 422
 
 
 @pytest.mark.slow

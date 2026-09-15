@@ -123,6 +123,16 @@ class CompletionResponse(BaseModel):
     usage: ChatCompletionResponseUsage = Field(..., description="Token 使用统计")
 
 
+class CompletionStreamResponse(BaseModel):
+    """Completion 流式响应（不需要 usage 字段）"""
+
+    id: str = Field(..., description="请求 ID")
+    object: str = Field(default="text_completion", description="对象类型")
+    created: int = Field(..., description="创建时间戳")
+    model: str = Field(..., description="模型名称")
+    choices: list[CompletionResponseChoice] = Field(..., description="生成选项")
+
+
 # ============================================================================
 # Models API
 # ============================================================================
