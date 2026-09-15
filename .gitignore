@@ -7,3 +7,7 @@ __pycache__/
 *.pth
 .claude
 /.coverage
+
+# 环境配置文件
+.env.local
+.env

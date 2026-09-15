@@ -258,15 +258,19 @@ class ModelRunner:
         # 检查是否所有序列都在 decode 阶段且长度相同
         all_decode = all(not self.running_sequences[req_id].is_prefill for req_id in request_ids)
 
-        if all_decode and len(batch_input_ids_list) > 1:
-            # 所有都是 decode：可以合并成一个批次
-            batch_input_ids: torch.Tensor | list[torch.Tensor] = torch.cat(
-                batch_input_ids_list, dim=0
-            )  # [batch_size, 1]
+        if all_decode:
+            if len(batch_input_ids_list) > 1:
+                # 所有都是 decode：可以合并成一个批次
+                batch_input_ids: torch.Tensor | list[torch.Tensor] = torch.cat(
+                    batch_input_ids_list, dim=0
+                )  # [batch_size, 1]
+            else:
+                batch_input_ids = batch_input_ids_list[0]
         else:
             # 有 prefill 或长度不同：逐个处理（简化实现）
             # 未来优化：支持 variable-length batching
             batch_input_ids = batch_input_ids_list
+            # TODO: 这里可能有问题，如果prefill和decode混合，就会有错误，decode没cache就乱了。
             use_cache = False  # 简化：单独处理时不使用 cache batching
 
         return batch_input_ids, batch_past_key_values if use_cache else None, request_ids

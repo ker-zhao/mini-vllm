@@ -78,6 +78,20 @@ minillm serve \
     --max-concurrent 8
 ```
 
+### IDE 调试
+
+**配置步骤**：
+1. 复制环境配置文件：`cp .env.example .env.local`
+2. 修改 `.env.local` 中的模型路径等参数
+3. 在 VS Code 中按 F5 选择 "调试 miniLLM 服务器"
+
+**VS Code 配置**：
+- 使用 `.vscode/launch.json` 中的 "调试 miniLLM 服务器" 配置
+- 通过 `.env.local` 文件管理环境变量
+- 支持断点调试和变量监视
+
+详细说明请参考：`docs/DEBUGGING.md`
+
 ## 架构设计
 
 ### 请求处理流程

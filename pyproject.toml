@@ -73,6 +73,7 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "__init__.py" = ["F401", "N999"]  # unused imports in __init__.py, ignore module naming
+"__main__.py" = ["N999"]          # ignore module naming for __main__ entry points
 "tests/*" = ["S101"]              # assert statements in tests
 "minillm/attention/triton_*.py" = ["N802", "N803"]  # Triton kernels use uppercase for constexpr params
 
