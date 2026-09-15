@@ -209,9 +209,50 @@ class InferenceService:
 
             # 流式生成
             token_count = 0
+            generated_token_ids = []  # 累积所有生成的 token
+            previous_text = ""  # 记录上一次成功解码的完整文本
+
+            # 检查 tokenizer 是否支持 convert_ids_to_tokens (byte-level)
+            has_byte_tokens = hasattr(self.tokenizer.tokenizer, "convert_ids_to_tokens")
+
             for token_id, logprob in self.engine.generate_stream(request):
                 token_count += 1
-                token_text = self.tokenizer.decode([token_id])
+                generated_token_ids.append(token_id)
+
+                token_text = ""
+
+                if has_byte_tokens:
+                    # 对于 byte-level tokenizer (如 Qwen)，使用字节累积方式
+                    # 将所有 token 转换为字节并拼接
+                    try:
+                        all_token_bytes = self.tokenizer.tokenizer.convert_ids_to_tokens(
+                            generated_token_ids
+                        )
+                        accumulated_bytes = b""
+                        for token_item in all_token_bytes:
+                            if isinstance(token_item, bytes):
+                                accumulated_bytes += token_item
+                            else:
+                                # 如果不是 bytes，说明是特殊 token，跳过
+                                pass
+
+                        # 尝试解码累积的字节，使用 'ignore' 忽略不完整的序列
+                        current_text = accumulated_bytes.decode("utf-8", errors="ignore")
+
+                        # 计算增量文本
+                        token_text = current_text[len(previous_text) :]
+                        previous_text = current_text
+
+                    except Exception:
+                        # 如果出错，回退到标准解码
+                        current_text = self.tokenizer.decode(generated_token_ids)
+                        token_text = current_text[len(previous_text) :]
+                        previous_text = current_text
+                else:
+                    # 普通 tokenizer，使用累积解码方式
+                    current_text = self.tokenizer.decode(generated_token_ids)
+                    token_text = current_text[len(previous_text) :]
+                    previous_text = current_text
 
                 yield {
                     "request_id": request_id,

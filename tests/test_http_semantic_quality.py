@@ -345,6 +345,91 @@ class TestHTTPSemanticQuality:
 
         print(f"✓ 通过（匹配到关键词: {matched}，收到 {chunk_count} 个数据块）")
 
+    def test_streaming_chinese_no_mojibake(self, http_test_client):
+        """测试流式输出中文字符不会出现乱码（Mojibake）
+
+        问题场景：某些中文字符（如"北"、"广"、"深"）在 Qwen tokenizer 中
+        被编码成多个 byte-level token。如果直接逐 token 解码，会产生不完整
+        的 UTF-8 序列，显示为 �（替换字符 U+FFFD）。
+
+        例如：
+        - '北' = tokens [94305, 245]
+        - '广' = tokens [74577, 123]
+        - '深' = tokens [6567, 115, 109]
+
+        解决方案：累积所有已生成 token 的原始字节，使用 errors='ignore' 解码，
+        通过增量计算得到每个 chunk 的输出文本。
+
+        本测试验证流式输出的语义质量：确保中文字符正确显示，没有乱码。
+        """
+        print("\n" + "=" * 60)
+        print("测试：流式输出中文无乱码")
+
+        response = http_test_client.post(
+            "/v1/completions",
+            json={
+                "model": "qwen",
+                "prompt": "中国的首都是",
+                "max_tokens": 50,
+                "temperature": 0.0,
+                "stream": True,
+            },
+        )
+
+        assert response.status_code == 200
+
+        # 收集流式输出的所有文本块
+        text_chunks = []
+        for line in response.iter_lines():
+            if not line:
+                continue
+
+            if isinstance(line, bytes):
+                line = line.decode("utf-8")
+
+            if not line.startswith("data: "):
+                continue
+
+            data = line[6:]  # 移除 "data: " 前缀
+            if data == "[DONE]":
+                break
+
+            import json
+
+            chunk = json.loads(data)
+            if "choices" in chunk and len(chunk["choices"]) > 0:
+                text = chunk["choices"][0].get("text", "")
+                if text:
+                    text_chunks.append(text)
+
+        # 拼接完整文本
+        full_text = "".join(text_chunks)
+
+        print(f"收到 {len(text_chunks)} 个文本块")
+        print(f"完整内容: {full_text[:100]}...")
+
+        # 验证 1：不应该包含替换字符 �（U+FFFD）
+        assert "�" not in full_text, f"流式输出包含乱码字符 �: {repr(full_text)}"
+
+        # 验证 2：应该包含预期的中文字符（根据 prompt，模型很可能生成"北京"）
+        expected_words = ["北京", "京", "北"]
+        has_expected = any(word in full_text for word in expected_words)
+        assert has_expected, f"输出中没有找到预期的中文字符 {expected_words}: {full_text}"
+
+        # 验证 3：所有字符都应该是有效的 UTF-8
+        try:
+            full_text.encode("utf-8")
+        except UnicodeEncodeError as e:
+            pytest.fail(f"流式输出包含无效的 UTF-8 字符: {e}")
+
+        # 验证 4：应该包含常见的中文词汇（确保语义质量）
+        common_keywords = ["北京", "上海", "广州", "深圳", "首都", "答案"]
+        found_keywords = [kw for kw in common_keywords if kw in full_text]
+
+        assert len(found_keywords) > 0, f"输出应包含常见中文词汇，但未找到: {full_text}"
+
+        print(f"✓ 通过（无乱码，找到关键词: {found_keywords}）")
+
     def test_multi_turn_conversation(self, http_test_client):
         """测试多轮对话的语义连贯性"""
         print("\n" + "=" * 60)
