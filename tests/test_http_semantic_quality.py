@@ -13,55 +13,10 @@ HTTP API 语义质量测试
 - test_http_integration.py 测试 API 功能和技术正确性
 - test_http_semantic_quality.py 测试生成内容的语义质量和内容正确性
 
-使用 module-level fixtures 确保模型只加载一次，优化测试性能。
+使用共享的 http_test_client fixture，避免重复加载模型。
 """
 
-from pathlib import Path
-
 import pytest
-from fastapi.testclient import TestClient
-
-# 固定模型路径
-MODEL_PATH = "/home/ker/.cache/huggingface/hub/models--Qwen--Qwen-1_8B/snapshots/fa6e214ccbbc6a55235c26ef406355b6bfdf5eed"
-
-
-# ============================================================
-# Module-level Fixtures
-# ============================================================
-
-
-@pytest.fixture(scope="module")
-def model_path():
-    """获取模型路径"""
-    if Path(MODEL_PATH).exists() and (Path(MODEL_PATH) / "config.json").exists():
-        return MODEL_PATH
-    pytest.skip("未找到 qwen-1.8B 模型")
-
-
-@pytest.fixture(scope="module")
-def test_client(model_path):
-    """创建 FastAPI TestClient（module-level，只初始化一次应用）"""
-    from minillm.server.app import create_app
-
-    print("\n初始化 FastAPI 应用用于语义测试...")
-
-    # 创建应用
-    app = create_app(
-        model_path=model_path,
-        device="cuda",
-        max_concurrent=4,
-        max_model_len=2048,
-    )
-
-    # 创建测试客户端
-    client = TestClient(app)
-
-    print("✓ FastAPI 应用初始化完成\n")
-
-    yield client
-
-    print("\n清理资源...")
-
 
 # ============================================================
 # 辅助函数：语义验证
@@ -111,12 +66,12 @@ def check_no_repetition(text: str, max_repeat: int = 5) -> bool:
 class TestHTTPSemanticQuality:
     """测试 HTTP API 返回内容的语义质量"""
 
-    def test_chinese_conversation(self, test_client):
+    def test_chinese_conversation(self, http_test_client):
         """测试中文对话的语义正确性"""
         print("\n" + "=" * 60)
         print("测试：中文对话")
 
-        response = test_client.post(
+        response = http_test_client.post(
             "/v1/chat/completions",
             json={
                 "model": "qwen",
@@ -144,12 +99,12 @@ class TestHTTPSemanticQuality:
 
         print(f"✓ 通过（匹配到关键词: {matched}）")
 
-    def test_english_conversation(self, test_client):
+    def test_english_conversation(self, http_test_client):
         """测试英文对话的语义正确性"""
         print("\n" + "=" * 60)
         print("测试：英文对话")
 
-        response = test_client.post(
+        response = http_test_client.post(
             "/v1/chat/completions",
             json={
                 "model": "qwen",
@@ -176,12 +131,12 @@ class TestHTTPSemanticQuality:
 
         print(f"✓ 通过（匹配到关键词: {matched}）")
 
-    def test_math_reasoning(self, test_client):
+    def test_math_reasoning(self, http_test_client):
         """测试数学推理能力"""
         print("\n" + "=" * 60)
         print("测试：数学推理")
 
-        response = test_client.post(
+        response = http_test_client.post(
             "/v1/completions",
             json={
                 "model": "qwen",
@@ -202,12 +157,12 @@ class TestHTTPSemanticQuality:
 
         print("✓ 通过（正确回答数学问题）")
 
-    def test_code_generation(self, test_client):
+    def test_code_generation(self, http_test_client):
         """测试代码生成能力"""
         print("\n" + "=" * 60)
         print("测试：代码生成")
 
-        response = test_client.post(
+        response = http_test_client.post(
             "/v1/chat/completions",
             json={
                 "model": "qwen",
@@ -234,12 +189,12 @@ class TestHTTPSemanticQuality:
 
         print(f"✓ 通过（匹配到关键词: {matched}）")
 
-    def test_knowledge_qa(self, test_client):
+    def test_knowledge_qa(self, http_test_client):
         """测试知识问答能力"""
         print("\n" + "=" * 60)
         print("测试：知识问答")
 
-        response = test_client.post(
+        response = http_test_client.post(
             "/v1/completions",
             json={
                 "model": "qwen",
@@ -263,12 +218,12 @@ class TestHTTPSemanticQuality:
 
         print(f"✓ 通过（匹配到: {matched}）")
 
-    def test_chinese_knowledge_qa(self, test_client):
+    def test_chinese_knowledge_qa(self, http_test_client):
         """测试中文知识问答"""
         print("\n" + "=" * 60)
         print("测试：中文知识问答")
 
-        response = test_client.post(
+        response = http_test_client.post(
             "/v1/chat/completions",
             json={
                 "model": "qwen",
@@ -294,12 +249,12 @@ class TestHTTPSemanticQuality:
 
         print(f"✓ 通过（匹配到: {matched}）")
 
-    def test_logical_reasoning(self, test_client):
+    def test_logical_reasoning(self, http_test_client):
         """测试逻辑推理能力"""
         print("\n" + "=" * 60)
         print("测试：逻辑推理")
 
-        response = test_client.post(
+        response = http_test_client.post(
             "/v1/chat/completions",
             json={
                 "model": "qwen",
@@ -329,12 +284,12 @@ class TestHTTPSemanticQuality:
 
         print(f"✓ 通过（匹配到: {matched}）")
 
-    def test_streaming_semantic_quality(self, test_client):
+    def test_streaming_semantic_quality(self, http_test_client):
         """测试流式输出的语义质量"""
         print("\n" + "=" * 60)
         print("测试：流式输出语义质量")
 
-        response = test_client.post(
+        response = http_test_client.post(
             "/v1/chat/completions",
             json={
                 "model": "qwen",
@@ -390,12 +345,12 @@ class TestHTTPSemanticQuality:
 
         print(f"✓ 通过（匹配到关键词: {matched}，收到 {chunk_count} 个数据块）")
 
-    def test_multi_turn_conversation(self, test_client):
+    def test_multi_turn_conversation(self, http_test_client):
         """测试多轮对话的语义连贯性"""
         print("\n" + "=" * 60)
         print("测试：多轮对话连贯性")
 
-        response = test_client.post(
+        response = http_test_client.post(
             "/v1/chat/completions",
             json={
                 "model": "qwen",

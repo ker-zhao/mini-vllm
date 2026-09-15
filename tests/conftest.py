@@ -154,3 +154,47 @@ def device():
         str: "cuda" 或 "cpu"
     """
     return "cuda" if torch.cuda.is_available() else "cpu"
+
+
+# ============================================================================
+# HTTP 测试 Fixtures
+# ============================================================================
+
+
+@pytest.fixture(scope="session")
+def http_test_client(qwen1_model_path):
+    """
+    Session-level FastAPI TestClient
+
+    整个测试会话中只创建一次 FastAPI app，所有 HTTP 测试共享此实例。
+    这样可以避免重复加载模型，大幅提升测试速度。
+
+    Args:
+        qwen1_model_path: Qwen 1.8B 模型路径
+
+    Returns:
+        TestClient: FastAPI 测试客户端
+    """
+    from fastapi.testclient import TestClient
+
+    from minillm.server.app import create_app
+
+    print(f"\n[conftest] 创建 FastAPI app: {qwen1_model_path}")
+
+    # 创建应用（内部会加载模型）
+    app = create_app(
+        model_path=qwen1_model_path,
+        device="cuda",
+        max_concurrent=4,
+        max_model_len=2048,
+    )
+
+    # 创建测试客户端
+    client = TestClient(app)
+
+    print("[conftest] FastAPI TestClient 创建完成")
+
+    yield client
+
+    # 清理
+    print("\n[conftest] 清理 FastAPI TestClient")

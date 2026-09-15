@@ -8,7 +8,7 @@ HTTP API 集成测试
 - 错误处理：参数验证、边界条件
 - 高级功能：并发请求、批量处理、stop tokens
 
-使用 module-level fixtures 确保模型只加载一次，大幅提升测试速度。
+使用共享的 http_test_client fixture，避免重复加载模型。
 """
 
 import json
@@ -16,7 +16,6 @@ from pathlib import Path
 
 import pytest
 import torch
-from fastapi.testclient import TestClient
 
 from minillm import Engine, SchedulerConfig
 from minillm.generation import GenerationRequest
@@ -119,32 +118,6 @@ def baseline_results(qwen1_model, qwen1_model_path):
     return baseline_results
 
 
-@pytest.fixture(scope="module")
-def test_client(qwen1_model_path):
-    """创建 FastAPI TestClient（module-level，只初始化一次应用）"""
-    from minillm.server.app import create_app
-
-    print("\n初始化 FastAPI 应用...")
-
-    # 创建应用
-    app = create_app(
-        model_path=qwen1_model_path,
-        device="cuda",
-        max_concurrent=4,
-        max_model_len=2048,
-    )
-
-    # 创建测试客户端
-    client = TestClient(app)
-
-    print("✓ FastAPI 应用初始化完成\n")
-
-    yield client
-
-    # 清理
-    print("\n清理资源...")
-
-
 # ============================================================
 # 测试类：基础功能
 # ============================================================
@@ -154,9 +127,9 @@ def test_client(qwen1_model_path):
 class TestAPIBasicFunctionality:
     """测试 API 基础功能"""
 
-    def test_health_check(self, test_client):
+    def test_health_check(self, http_test_client):
         """测试健康检查"""
-        response = test_client.get("/health")
+        response = http_test_client.get("/health")
         assert response.status_code == 200
 
         health = response.json()
@@ -166,9 +139,9 @@ class TestAPIBasicFunctionality:
 
         print(f"✓ 健康检查通过: {health}")
 
-    def test_models_list(self, test_client):
+    def test_models_list(self, http_test_client):
         """测试模型列表"""
-        response = test_client.get("/v1/models")
+        response = http_test_client.get("/v1/models")
         assert response.status_code == 200
 
         models = response.json()
@@ -178,9 +151,9 @@ class TestAPIBasicFunctionality:
 
         print(f"✓ 模型列表: {models['data'][0]['id']}")
 
-    def test_completion_basic(self, test_client):
+    def test_completion_basic(self, http_test_client):
         """测试基础 Completion"""
-        response = test_client.post(
+        response = http_test_client.post(
             "/v1/completions",
             json={
                 "model": "qwen",
@@ -198,9 +171,9 @@ class TestAPIBasicFunctionality:
 
         print(f"✓ Completion: {result['choices'][0]['text'][:50]}")
 
-    def test_chat_completion_basic(self, test_client):
+    def test_chat_completion_basic(self, http_test_client):
         """测试基础 Chat Completion"""
-        response = test_client.post(
+        response = http_test_client.post(
             "/v1/chat/completions",
             json={
                 "model": "qwen",
@@ -221,9 +194,9 @@ class TestAPIBasicFunctionality:
 
         print(f"✓ Chat Completion: {result['choices'][0]['message']['content'][:50]}")
 
-    def test_stats_endpoint(self, test_client):
+    def test_stats_endpoint(self, http_test_client):
         """测试统计信息端点"""
-        response = test_client.get("/stats")
+        response = http_test_client.get("/stats")
         assert response.status_code == 200
 
         stats = response.json()
@@ -243,13 +216,13 @@ class TestAPIBasicFunctionality:
 class TestAPIConsistency:
     """测试 API 与 Engine 的一致性"""
 
-    def test_greedy_generation_short(self, baseline_results, test_client):
+    def test_greedy_generation_short(self, baseline_results, http_test_client):
         """测试短文本的 greedy generation 一致性"""
         case_name = "short_greedy"
         baseline = baseline_results[case_name]
 
         # 通过 API 生成
-        response = test_client.post(
+        response = http_test_client.post(
             "/v1/completions",
             json={
                 "model": "qwen",
@@ -277,12 +250,12 @@ class TestAPIConsistency:
         # 由于是 greedy decoding，应该高度一致
         assert token_diff <= 2, f"Token 数量差异过大: {token_diff}"
 
-    def test_greedy_generation_longer(self, baseline_results, test_client):
+    def test_greedy_generation_longer(self, baseline_results, http_test_client):
         """测试较长文本的一致性"""
         case_name = "longer_greedy"
         baseline = baseline_results[case_name]
 
-        response = test_client.post(
+        response = http_test_client.post(
             "/v1/completions",
             json={
                 "model": "qwen",
@@ -302,12 +275,12 @@ class TestAPIConsistency:
 
         assert token_diff <= 3, f"Token 数量差异过大: {token_diff}"
 
-    def test_math_question(self, baseline_results, test_client):
+    def test_math_question(self, baseline_results, http_test_client):
         """测试数学问题的一致性"""
         case_name = "math_question"
         baseline = baseline_results[case_name]
 
-        response = test_client.post(
+        response = http_test_client.post(
             "/v1/completions",
             json={
                 "model": "qwen",
@@ -335,9 +308,9 @@ class TestAPIConsistency:
 class TestAPIStreaming:
     """测试流式输出功能"""
 
-    def test_streaming_completion(self, test_client):
+    def test_streaming_completion(self, http_test_client):
         """测试流式 Completion"""
-        response = test_client.post(
+        response = http_test_client.post(
             "/v1/completions",
             json={
                 "model": "qwen",
@@ -366,9 +339,9 @@ class TestAPIStreaming:
 
         print(f"✓ 流式输出: 收到 {len(chunks)} 个 chunks")
 
-    def test_streaming_chat_completion(self, test_client):
+    def test_streaming_chat_completion(self, http_test_client):
         """测试流式 Chat Completion"""
-        response = test_client.post(
+        response = http_test_client.post(
             "/v1/chat/completions",
             json={
                 "model": "qwen",
@@ -407,9 +380,9 @@ class TestAPIStreaming:
 class TestAPIErrorHandling:
     """测试 API 错误处理"""
 
-    def test_invalid_max_tokens(self, test_client):
+    def test_invalid_max_tokens(self, http_test_client):
         """测试无效的 max_tokens"""
-        response = test_client.post(
+        response = http_test_client.post(
             "/v1/completions",
             json={
                 "model": "qwen",
@@ -422,9 +395,9 @@ class TestAPIErrorHandling:
 
         print("✓ 无效 max_tokens 被正确拒绝")
 
-    def test_invalid_temperature(self, test_client):
+    def test_invalid_temperature(self, http_test_client):
         """测试无效的 temperature"""
-        response = test_client.post(
+        response = http_test_client.post(
             "/v1/completions",
             json={
                 "model": "qwen",
@@ -437,9 +410,9 @@ class TestAPIErrorHandling:
 
         print("✓ 无效 temperature 被正确拒绝")
 
-    def test_invalid_top_p(self, test_client):
+    def test_invalid_top_p(self, http_test_client):
         """测试无效的 top_p"""
-        response = test_client.post(
+        response = http_test_client.post(
             "/v1/completions",
             json={
                 "model": "qwen",
@@ -452,9 +425,9 @@ class TestAPIErrorHandling:
 
         print("✓ 无效 top_p 被正确拒绝")
 
-    def test_empty_messages(self, test_client):
+    def test_empty_messages(self, http_test_client):
         """测试空消息列表"""
-        response = test_client.post(
+        response = http_test_client.post(
             "/v1/chat/completions",
             json={
                 "model": "qwen",
@@ -476,9 +449,9 @@ class TestAPIErrorHandling:
 class TestAPIAdvanced:
     """测试高级功能"""
 
-    def test_batch_completion(self, test_client):
+    def test_batch_completion(self, http_test_client):
         """测试批量 Completion"""
-        response = test_client.post(
+        response = http_test_client.post(
             "/v1/completions",
             json={
                 "model": "qwen",
@@ -498,9 +471,9 @@ class TestAPIAdvanced:
 
         print("✓ 批量处理测试通过")
 
-    def test_stop_tokens(self, test_client):
+    def test_stop_tokens(self, http_test_client):
         """测试 stop 参数"""
-        response = test_client.post(
+        response = http_test_client.post(
             "/v1/completions",
             json={
                 "model": "qwen",
@@ -519,12 +492,12 @@ class TestAPIAdvanced:
 
         print(f"✓ Stop tokens: '{text}' (reason: {finish_reason})")
 
-    def test_concurrent_requests(self, test_client):
+    def test_concurrent_requests(self, http_test_client):
         """测试并发请求"""
         import concurrent.futures
 
         def make_request(i):
-            response = test_client.post(
+            response = http_test_client.post(
                 "/v1/completions",
                 json={
                     "model": "qwen",
@@ -544,12 +517,12 @@ class TestAPIAdvanced:
 
         print(f"✓ 并发请求: 完成 {len(results)} 个请求")
 
-    def test_temperature_effect(self, test_client):
+    def test_temperature_effect(self, http_test_client):
         """测试温度参数的影响"""
         prompt = "Write one word:"
 
         # 低温度（更确定性）
-        response_low = test_client.post(
+        response_low = http_test_client.post(
             "/v1/completions",
             json={
                 "model": "qwen",
@@ -560,7 +533,7 @@ class TestAPIAdvanced:
         )
 
         # 高温度（更随机）
-        response_high = test_client.post(
+        response_high = http_test_client.post(
             "/v1/completions",
             json={
                 "model": "qwen",
