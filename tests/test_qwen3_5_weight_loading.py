@@ -4,58 +4,23 @@ Qwen3.5 权重加载测试
 验证通过统一的 load_model() 接口加载模型的正确性
 """
 
-from pathlib import Path
-
-import pytest
 import torch
 
-from minillm import load_model
 from minillm.config.qwen3_5_config import Qwen3_5Config
 
-# 模型路径
-QWEN35_08B_PATH = (
-    Path.home() / ".cache" / "huggingface" / "hub" / "models--Qwen--Qwen3.5-0.8B" / "snapshots"
-)
 
-
-def find_latest_snapshot(base_path: Path) -> Path | None:
-    """查找最新的模型快照"""
-    if not base_path.exists():
-        return None
-
-    snapshots = [d for d in base_path.iterdir() if d.is_dir()]
-    if not snapshots:
-        return None
-
-    # 返回第一个快照（通常只有一个）
-    return snapshots[0]
-
-
-@pytest.fixture(scope="module")
-def model_path():
-    """获取本地模型路径"""
-    snapshot_path = find_latest_snapshot(QWEN35_08B_PATH)
-    if snapshot_path is None or not snapshot_path.exists():
-        pytest.skip(f"Qwen3.5-0.8B model not found at {QWEN35_08B_PATH}")
-    return snapshot_path
-
-
-@pytest.fixture(scope="module")
-def qwen35_model(model_path):
-    """使用统一接口加载 Qwen3.5 模型"""
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    return load_model(str(model_path), device=device)
-
-
-def test_model_path_exists(model_path):
+def test_model_path_exists(qwen35_model_path):
     """测试模型路径存在"""
-    assert model_path.exists(), f"Model path does not exist: {model_path}"
-    assert model_path.is_dir(), f"Model path is not a directory: {model_path}"
+    from pathlib import Path
+
+    path = Path(qwen35_model_path)
+    assert path.exists(), f"Model path does not exist: {qwen35_model_path}"
+    assert path.is_dir(), f"Model path is not a directory: {qwen35_model_path}"
 
 
-def test_config_loading(model_path):
+def test_config_loading(qwen35_model_path):
     """测试配置加载"""
-    config = Qwen3_5Config.from_pretrained(str(model_path))
+    config = Qwen3_5Config.from_pretrained(qwen35_model_path)
 
     # 检查关键配置
     assert config.vocab_size > 0, "vocab_size should be positive"

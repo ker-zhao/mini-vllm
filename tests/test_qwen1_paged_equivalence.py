@@ -1,5 +1,5 @@
 """
-端到端测试：Qwen 模型 Paged Attention 与传统方法的等价性
+端到端测试：Qwen1 模型 Paged Attention 与传统方法的等价性
 
 测试目标：
 1. 加载真实的 Qwen-1.8B 权重
@@ -10,42 +10,19 @@
 注意：测试使用 Qwen 一代模型，而不是 Qwen3.5
 """
 
-from pathlib import Path
-
 import pytest
 import torch
 
-from minillm import load_model
 from minillm.attention.block_manager import BlockManager
 
-# Qwen 1.8B 模型路径
-QWEN_PATH = (
-    Path.home()
-    / ".cache"
-    / "huggingface"
-    / "hub"
-    / "models--Qwen--Qwen-1_8B"
-    / "snapshots"
-    / "fa6e214ccbbc6a55235c26ef406355b6bfdf5eed"
-)
-
 pytestmark = pytest.mark.skipif(
-    not torch.cuda.is_available() or not QWEN_PATH.exists(),
-    reason="CUDA not available or Qwen model not found",
+    not torch.cuda.is_available(),
+    reason="CUDA not available",
 )
 
 
 class TestQwenPagedAttentionEquivalence:
-    """测试 Qwen 模型使用 Paged Attention 与传统方法的等价性"""
-
-    @pytest.fixture(scope="class")
-    def qwen_model(self):
-        """加载 Qwen 模型（所有测试共享）"""
-        model = load_model(str(QWEN_PATH), device="cuda")
-        model.eval()
-        yield model
-        del model
-        torch.cuda.empty_cache()
+    """测试 Qwen1 模型使用 Paged Attention 与传统方法的等价性"""
 
     def _create_block_manager(self, model, num_blocks=200):
         """创建 BlockManager 用于 Paged Attention"""

@@ -1,44 +1,13 @@
-"""测试 Qwen 模型的 forward 方法"""
-
-from pathlib import Path
+"""测试 Qwen1 模型的 forward 方法"""
 
 import pytest
 import torch
 
-from minillm import load_model
-
-# 测试使用的模型路径（使用环境变量或跳过测试）
-QWEN_PATH = (
-    Path.home()
-    / ".cache"
-    / "huggingface"
-    / "hub"
-    / "models--Qwen--Qwen-1_8B"
-    / "snapshots"
-    / "fa6e214ccbbc6a55235c26ef406355b6bfdf5eed"
-)
-
-
-# 使用 pytest fixture 来共享模型实例，避免重复加载
-@pytest.fixture(scope="module")
-def qwen_model():
-    """加载 Qwen 模型并在所有测试间共享"""
-    if not QWEN_PATH.exists():
-        pytest.skip(f"Model not found at {QWEN_PATH}")
-
-    model = load_model(str(QWEN_PATH), device="cuda")
-    model.eval()
-    yield model
-
-    # 测试完成后释放内存
-    del model
-    torch.cuda.empty_cache() if torch.cuda.is_available() else None
-
 
 @pytest.mark.slow
-def test_qwen_forward_shape(qwen_model):
+def test_qwen_forward_shape(qwen1_model):
     """测试 forward 输出形状"""
-    model = qwen_model
+    model = qwen1_model
 
     batch_size = 2
     seq_length = 10
@@ -64,9 +33,9 @@ def test_qwen_forward_shape(qwen_model):
 
 
 @pytest.mark.slow
-def test_single_token(qwen_model):
+def test_single_token(qwen1_model):
     """测试单个 token 推理"""
-    model = qwen_model
+    model = qwen1_model
     vocab_size = model.config.vocab_size
 
     input_ids = torch.tensor([[1]], device="cuda")  # 单个 token
@@ -84,9 +53,9 @@ def test_single_token(qwen_model):
 
 
 @pytest.mark.slow
-def test_different_seq_lengths(qwen_model):
+def test_different_seq_lengths(qwen1_model):
     """测试不同序列长度"""
-    model = qwen_model
+    model = qwen1_model
     vocab_size = model.config.vocab_size
 
     for seq_length in [1, 5, 10, 20]:
@@ -101,9 +70,9 @@ def test_different_seq_lengths(qwen_model):
 
 
 @pytest.mark.slow
-def test_batch_processing(qwen_model):
+def test_batch_processing(qwen1_model):
     """测试批处理"""
-    model = qwen_model
+    model = qwen1_model
     vocab_size = model.config.vocab_size
     batch_size = 4
     seq_length = 8
@@ -119,9 +88,9 @@ def test_batch_processing(qwen_model):
 
 
 @pytest.mark.slow
-def test_simple_generation(qwen_model):
+def test_simple_generation(qwen1_model):
     """测试简单的自回归生成"""
-    model = qwen_model
+    model = qwen1_model
     vocab_size = model.config.vocab_size
 
     # 从一个简单的 prompt 开始
@@ -147,9 +116,9 @@ def test_simple_generation(qwen_model):
 
 
 @pytest.mark.slow
-def test_with_attention_mask(qwen_model):
+def test_with_attention_mask(qwen1_model):
     """测试带 attention_mask 的情况"""
-    model = qwen_model
+    model = qwen1_model
     vocab_size = model.config.vocab_size
     batch_size = 2
     seq_length = 10
@@ -169,9 +138,9 @@ def test_with_attention_mask(qwen_model):
 
 
 @pytest.mark.slow
-def test_rope_application(qwen_model):
+def test_rope_application(qwen1_model):
     """测试 RoPE 应用"""
-    model = qwen_model
+    model = qwen1_model
 
     batch_size = 1
     num_heads = model.config.num_attention_heads
@@ -195,9 +164,9 @@ def test_rope_application(qwen_model):
 
 
 @pytest.mark.slow
-def test_causal_mask_generation(qwen_model):
+def test_causal_mask_generation(qwen1_model):
     """测试因果 mask 生成"""
-    model = qwen_model
+    model = qwen1_model
 
     seq_length = 5
     device = torch.device("cuda")

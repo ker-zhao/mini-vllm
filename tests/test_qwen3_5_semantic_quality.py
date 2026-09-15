@@ -4,36 +4,12 @@ Qwen3.5 语义质量测试
 验证模型生成的文本是否有意义，捕获那些让模型"坏掉"的改动
 """
 
-from pathlib import Path
-
 import pytest
 import torch
 from transformers import AutoTokenizer
 
-from minillm import load_model
-
-# 模型路径
-QWEN35_08B_PATH = (
-    Path.home() / ".cache" / "huggingface" / "hub" / "models--Qwen--Qwen3.5-0.8B" / "snapshots"
-)
+# 模型名称（用于加载 tokenizer）
 MODEL_NAME = "Qwen/Qwen3.5-0.8B"
-
-
-def find_latest_snapshot(base_path: Path) -> Path | None:
-    """查找最新的模型快照"""
-    if not base_path.exists():
-        return None
-    snapshots = [d for d in base_path.iterdir() if d.is_dir()]
-    return snapshots[0] if snapshots else None
-
-
-@pytest.fixture(scope="module")
-def model_path():
-    """获取本地模型路径"""
-    snapshot_path = find_latest_snapshot(QWEN35_08B_PATH)
-    if snapshot_path is None or not snapshot_path.exists():
-        pytest.skip(f"Qwen3.5-0.8B model not found at {QWEN35_08B_PATH}")
-    return snapshot_path
 
 
 @pytest.fixture(scope="module")
@@ -43,13 +19,6 @@ def tokenizer():
         return AutoTokenizer.from_pretrained(MODEL_NAME, trust_remote_code=True)
     except Exception as e:
         pytest.skip(f"Failed to load tokenizer: {e}")
-
-
-@pytest.fixture(scope="module")
-def qwen35_model(model_path):
-    """加载 Qwen3.5 模型（使用统一接口）"""
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    return load_model(str(model_path), device=device)
 
 
 # ============================================================================

@@ -10,20 +10,8 @@ from pathlib import Path
 import pytest
 import torch
 
-from minillm import load_model
 from minillm.generation import GenerationRequest, Generator
 from minillm.tokenizer import TokenizerWrapper
-
-# 模型路径
-QWEN1_PATH = (
-    Path.home()
-    / ".cache"
-    / "huggingface"
-    / "hub"
-    / "models--Qwen--Qwen-1_8B"
-    / "snapshots"
-    / "fa6e214ccbbc6a55235c26ef406355b6bfdf5eed"
-)
 
 # 测试用例文件
 TEST_CASES_FILE = Path(__file__).parent / "fixtures" / "semantic_test_cases.json"
@@ -35,32 +23,15 @@ TEST_CASES_FILE = Path(__file__).parent / "fixtures" / "semantic_test_cases.json
 
 
 @pytest.fixture(scope="module")
-def qwen_model():
-    """加载 Qwen1 模型"""
-    if not QWEN1_PATH.exists():
-        pytest.skip(f"Model not found at {QWEN1_PATH}")
-
-    model = load_model(str(QWEN1_PATH), device="cuda")
-    model.eval()
-    yield model
-
-    del model
-    torch.cuda.empty_cache() if torch.cuda.is_available() else None
-
-
-@pytest.fixture(scope="module")
-def tokenizer():
+def tokenizer(qwen1_model_path):
     """加载 tokenizer"""
-    if not QWEN1_PATH.exists():
-        pytest.skip(f"Model not found at {QWEN1_PATH}")
-
-    return TokenizerWrapper(str(QWEN1_PATH))
+    return TokenizerWrapper(qwen1_model_path)
 
 
 @pytest.fixture(scope="module")
-def generator(qwen_model, tokenizer):
+def generator(qwen1_model, tokenizer):
     """创建 Generator"""
-    return Generator(qwen_model, device="cuda", eos_token_id=tokenizer.eos_token_id)
+    return Generator(qwen1_model, device="cuda", eos_token_id=tokenizer.eos_token_id)
 
 
 @pytest.fixture(scope="module")

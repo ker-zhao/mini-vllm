@@ -18,12 +18,9 @@ import pytest
 import torch
 from fastapi.testclient import TestClient
 
-from minillm import Engine, SchedulerConfig, load_model
+from minillm import Engine, SchedulerConfig
 from minillm.generation import GenerationRequest
 from minillm.tokenizer import TokenizerWrapper
-
-# 固定模型路径
-MODEL_PATH = "/home/ker/.cache/huggingface/hub/models--Qwen--Qwen-1_8B/snapshots/fa6e214ccbbc6a55235c26ef406355b6bfdf5eed"
 
 # Baseline 结果缓存文件
 BASELINE_CACHE_FILE = "/tmp/minillm_baseline_cache.json"
@@ -35,15 +32,7 @@ BASELINE_CACHE_FILE = "/tmp/minillm_baseline_cache.json"
 
 
 @pytest.fixture(scope="module")
-def model_path():
-    """获取模型路径"""
-    if Path(MODEL_PATH).exists() and (Path(MODEL_PATH) / "config.json").exists():
-        return MODEL_PATH
-    pytest.skip("未找到 qwen-1.8B 模型")
-
-
-@pytest.fixture(scope="module")
-def baseline_results(model_path):
+def baseline_results(qwen1_model, qwen1_model_path):
     """生成或加载 baseline 结果（module-level，只加载一次模型）"""
     cache_path = Path(BASELINE_CACHE_FILE)
     if cache_path.exists():
@@ -53,9 +42,9 @@ def baseline_results(model_path):
 
     print("\n生成 Baseline 结果...")
 
-    # 加载模型
-    model = load_model(model_path, device="cuda")
-    tokenizer = TokenizerWrapper(model_path)
+    # 使用共享的模型
+    model = qwen1_model
+    tokenizer = TokenizerWrapper(qwen1_model_path)
 
     # 创建 Engine
     config = SchedulerConfig(
@@ -131,7 +120,7 @@ def baseline_results(model_path):
 
 
 @pytest.fixture(scope="module")
-def test_client(model_path):
+def test_client(qwen1_model_path):
     """创建 FastAPI TestClient（module-level，只初始化一次应用）"""
     from minillm.server.app import create_app
 
@@ -139,7 +128,7 @@ def test_client(model_path):
 
     # 创建应用
     app = create_app(
-        model_path=model_path,
+        model_path=qwen1_model_path,
         device="cuda",
         max_concurrent=4,
         max_model_len=2048,

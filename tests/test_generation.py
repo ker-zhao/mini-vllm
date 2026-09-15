@@ -1,55 +1,22 @@
 """测试生成逻辑的端到端功能"""
 
-from pathlib import Path
-
 import pytest
 import torch
 
-from minillm import load_model
 from minillm.generation import GenerationRequest, Generator, Sampler, Sequence
 from minillm.tokenizer import TokenizerWrapper
 
-# Qwen1 模型路径
-QWEN1_PATH = (
-    Path.home()
-    / ".cache"
-    / "huggingface"
-    / "hub"
-    / "models--Qwen--Qwen-1_8B"
-    / "snapshots"
-    / "fa6e214ccbbc6a55235c26ef406355b6bfdf5eed"
-)
-
-
-# 使用 pytest fixture 来共享模型实例
-@pytest.fixture(scope="module")
-def qwen_model():
-    """加载 Qwen1 模型并在所有测试间共享"""
-    if not QWEN1_PATH.exists():
-        pytest.skip(f"Model not found at {QWEN1_PATH}")
-
-    model = load_model(str(QWEN1_PATH), device="cuda")
-    model.eval()
-    yield model
-
-    # 测试完成后释放内存
-    del model
-    torch.cuda.empty_cache() if torch.cuda.is_available() else None
-
 
 @pytest.fixture(scope="module")
-def tokenizer():
+def tokenizer(qwen1_model_path):
     """加载 tokenizer 并在所有测试间共享"""
-    if not QWEN1_PATH.exists():
-        pytest.skip(f"Model not found at {QWEN1_PATH}")
-
-    return TokenizerWrapper(str(QWEN1_PATH))
+    return TokenizerWrapper(qwen1_model_path)
 
 
 @pytest.fixture(scope="module")
-def generator(qwen_model):
+def generator(qwen1_model):
     """创建 Generator 实例"""
-    return Generator(qwen_model, device="cuda")
+    return Generator(qwen1_model, device="cuda")
 
 
 # ============================================================================

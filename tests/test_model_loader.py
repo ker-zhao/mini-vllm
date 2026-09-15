@@ -1,38 +1,17 @@
 """
-端到端测试脚本：测试Model Loader是否能正常工作
+端到端测试脚本：测试 Model Loader 是否能正常工作
 """
 
-from pathlib import Path
-
 import pytest
-
-from minillm import load_model
-
-# 使用相对于用户目录的路径
-MODEL_PATH = (
-    Path.home()
-    / ".cache"
-    / "huggingface"
-    / "hub"
-    / "models--Qwen--Qwen-1_8B"
-    / "snapshots"
-    / "fa6e214ccbbc6a55235c26ef406355b6bfdf5eed"
-)
 
 
 @pytest.mark.slow
 @pytest.mark.integration
-def test_end_to_end_model_loading():
+def test_end_to_end_model_loading(qwen1_model, qwen1_model_path):
     """端到端测试：加载模型并验证"""
-    if not MODEL_PATH.exists():
-        pytest.skip(f"Model not found at {MODEL_PATH}")
+    model = qwen1_model
 
-    print(f"测试路径: {MODEL_PATH}")
-
-    # 加载模型
-    print("开始加载模型...")
-    model = load_model(str(MODEL_PATH), device="cuda")
-
+    print(f"测试路径: {qwen1_model_path}")
     print("模型加载成功！")
     print(f"模型类型: {type(model).__name__}")
 

@@ -4,36 +4,12 @@ Qwen3.5 输出对比测试
 验证 miniLLM 实现与 HuggingFace 官方实现的输出是否一致
 """
 
-from pathlib import Path
-
 import pytest
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
-from minillm import load_model
-
-# 模型路径
-QWEN35_08B_PATH = (
-    Path.home() / ".cache" / "huggingface" / "hub" / "models--Qwen--Qwen3.5-0.8B" / "snapshots"
-)
+# 模型名称
 MODEL_NAME = "Qwen/Qwen3.5-0.8B"
-
-
-def find_latest_snapshot(base_path: Path) -> Path | None:
-    """查找最新的模型快照"""
-    if not base_path.exists():
-        return None
-    snapshots = [d for d in base_path.iterdir() if d.is_dir()]
-    return snapshots[0] if snapshots else None
-
-
-@pytest.fixture(scope="module")
-def model_path():
-    """获取本地模型路径"""
-    snapshot_path = find_latest_snapshot(QWEN35_08B_PATH)
-    if snapshot_path is None or not snapshot_path.exists():
-        pytest.skip(f"Qwen3.5-0.8B model not found at {QWEN35_08B_PATH}")
-    return snapshot_path
 
 
 @pytest.fixture(scope="module")
@@ -46,11 +22,11 @@ def tokenizer():
 
 
 @pytest.fixture(scope="module")
-def hf_model(model_path):
+def hf_model(qwen35_model_path):
     """加载 HuggingFace 官方模型"""
     try:
         model = AutoModelForCausalLM.from_pretrained(
-            str(model_path),
+            qwen35_model_path,
             dtype=torch.float32,
             trust_remote_code=True,
         )
@@ -62,10 +38,9 @@ def hf_model(model_path):
 
 
 @pytest.fixture(scope="module")
-def mini_model(model_path):
-    """加载 miniLLM 模型（使用统一接口）"""
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    return load_model(str(model_path), device=device)
+def mini_model(qwen35_model):
+    """使用共享的 miniLLM 模型"""
+    return qwen35_model
 
 
 @pytest.mark.slow
