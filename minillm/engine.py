@@ -43,7 +43,9 @@ class Engine:
             scheduler_config = SchedulerConfig()
 
         self.scheduler = Scheduler(scheduler_config, model_config=model_config)
-        self.model_runner = ModelRunner(model, device=device)
+        self.model_runner = ModelRunner(
+            model, device=device, block_manager=self.scheduler.get_block_manager()
+        )
 
     def generate(self, request: GenerationRequest) -> Sequence:
         """
