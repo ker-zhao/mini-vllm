@@ -330,12 +330,41 @@ class AsyncEngine:
 
         关键：只执行一次，处理所有请求的批次
         """
+        logger.debug(
+            f"[AsyncEngine._step] Before schedule - "
+            f"pending_requests={len(self._pending_requests)}, "
+            f"waiting={len(self.engine.scheduler.waiting)}, "
+            f"running={len(self.engine.scheduler.running)}"
+        )
+
         # 调度
         sched_output = self.engine.scheduler.schedule()
 
         if sched_output.is_empty:
-            logger.warning("Scheduler returned empty output despite having unfinished requests")
+            logger.error(
+                f"[AsyncEngine._step] ⚠️ Scheduler returned EMPTY output! "
+                f"This should NOT happen if has_unfinished_requests() is True. "
+                f"State: waiting={len(self.engine.scheduler.waiting)}, "
+                f"running={len(self.engine.scheduler.running)}, "
+                f"pending_requests={len(self._pending_requests)}"
+            )
+            # 打印详细状态
+            if len(self.engine.scheduler.waiting) > 0:
+                logger.error(
+                    f"[AsyncEngine._step] Waiting requests: "
+                    f"{[req.request_id for req in self.engine.scheduler.waiting]}"
+                )
+            if len(self.engine.scheduler.running) > 0:
+                logger.error(
+                    f"[AsyncEngine._step] Running requests: "
+                    f"{list(self.engine.scheduler.running.keys())}"
+                )
             return
+
+        logger.debug(
+            f"[AsyncEngine._step] Scheduled {len(sched_output.scheduled_requests)} requests, "
+            f"ignored={len(sched_output.ignored_requests)}"
+        )
 
         # 准备运行中的序列
         running_sequences = {
@@ -347,6 +376,12 @@ class AsyncEngine:
 
         # 更新状态
         finished = self.engine.scheduler.update_from_output(sched_output, model_output)
+
+        if len(finished) > 0:
+            logger.debug(
+                f"[AsyncEngine._step] {len(finished)} requests finished: "
+                f"{[seq.request_id for seq in finished]}"
+            )
 
         # 处理流式请求的增量输出
         self._handle_stream_outputs(model_output)

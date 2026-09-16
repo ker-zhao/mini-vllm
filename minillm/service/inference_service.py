@@ -3,6 +3,7 @@
 import codecs
 import logging
 import time
+import uuid
 from collections.abc import Iterator
 
 import torch
@@ -118,7 +119,8 @@ class InferenceService:
 
             # 创建请求
             if request_id is None:
-                request_id = f"req-{int(time.time() * 1000)}"
+                # 使用 uuid 确保并发场景下的唯一性
+                request_id = f"req-{uuid.uuid4().hex[:16]}"
 
             request = GenerationRequest(
                 prompt=prompt,
@@ -202,7 +204,8 @@ class InferenceService:
 
             # 创建请求
             if request_id is None:
-                request_id = f"req-{int(time.time() * 1000)}"
+                # 使用 uuid 确保并发场景下的唯一性
+                request_id = f"req-{uuid.uuid4().hex[:16]}"
 
             request = GenerationRequest(
                 prompt=prompt,
@@ -344,6 +347,7 @@ class InferenceService:
 
             # 创建请求并提交到异步引擎
             futures = []
+            batch_id = uuid.uuid4().hex[:12]
             for i, prompt in enumerate(prompts):
                 prompt_ids = torch.tensor(self.tokenizer.encode(prompt))
                 request = GenerationRequest(
@@ -353,7 +357,7 @@ class InferenceService:
                     temperature=temperature,
                     top_p=top_p,
                     top_k=top_k,
-                    request_id=f"batch-{int(time.time() * 1000)}-{i}",
+                    request_id=f"batch-{batch_id}-{i}",
                 )
                 future = self.async_engine.submit_request(request)
                 futures.append((prompt, future))

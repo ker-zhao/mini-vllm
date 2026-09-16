@@ -88,10 +88,20 @@ class Scheduler:
         Returns:
             SchedulerOutput: 调度结果
         """
+        import logging
+
+        logger = logging.getLogger(__name__)
+
         scheduled_requests = []
         num_prefill_tokens = 0
         num_decode_tokens = 0
         ignored_requests = []
+
+        # 诊断日志：调度开始
+        logger.debug(
+            f"[Scheduler.schedule] Start - waiting={len(self.waiting)}, "
+            f"running={len(self.running)}, finished={len(self.finished)}"
+        )
 
         # 1. 首先调度所有 running 请求（decode 阶段）
         for request_id, (_request, sequence) in list(self.running.items()):
@@ -122,10 +132,19 @@ class Scheduler:
         current_num_seqs = len(self.running)
         current_num_tokens = num_decode_tokens
 
+        logger.debug(
+            f"[Scheduler.schedule] Starting prefill scheduling - "
+            f"current_seqs={current_num_seqs}, current_tokens={current_num_tokens}"
+        )
+
         while self.waiting:
             # 检查是否超过最大序列数
             if current_num_seqs >= self.config.max_num_seqs:
                 # 记录被忽略的请求
+                logger.warning(
+                    f"[Scheduler.schedule] Cannot schedule more requests: "
+                    f"reached max_num_seqs={self.config.max_num_seqs}"
+                )
                 ignored_requests.extend([req.request_id for req in self.waiting])
                 break
 
@@ -135,6 +154,12 @@ class Scheduler:
             num_prompt_tokens = request.num_prompt_tokens
             if current_num_tokens + num_prompt_tokens > self.config.max_num_batched_tokens:
                 # 无法在本轮调度此请求
+                logger.warning(
+                    f"[Scheduler.schedule] Cannot schedule request {request.request_id}: "
+                    f"would exceed max_num_batched_tokens "
+                    f"(current={current_num_tokens}, need={num_prompt_tokens}, "
+                    f"limit={self.config.max_num_batched_tokens})"
+                )
                 ignored_requests.append(request.request_id)
                 break
 
@@ -147,12 +172,22 @@ class Scheduler:
 
                 if not self.block_manager.can_allocate(num_blocks_needed):
                     # 内存不足，停止调度
+                    blocks_available = len(self.block_manager.free_blocks)
+                    logger.warning(
+                        f"[Scheduler.schedule] Cannot schedule request {request.request_id}: "
+                        f"insufficient blocks (need={num_blocks_needed}, available={blocks_available})"
+                    )
                     ignored_requests.append(request.request_id)
                     break
 
             # 调度此请求
             request = self.waiting.popleft()
             request.status = RequestStatus.RUNNING
+
+            logger.debug(
+                f"[Scheduler.schedule] Scheduling request {request.request_id} "
+                f"(prefill, {num_prompt_tokens} tokens)"
+            )
 
             # 创建对应的 Sequence
             sequence = Sequence(
@@ -185,6 +220,13 @@ class Scheduler:
             num_prefill_tokens += num_prompt_tokens
             current_num_seqs += 1
             current_num_tokens += num_prompt_tokens
+
+        # 诊断日志：调度结束
+        logger.debug(
+            f"[Scheduler.schedule] End - scheduled={len(scheduled_requests)}, "
+            f"ignored={len(ignored_requests)}, still_waiting={len(self.waiting)}, "
+            f"running={len(self.running)}"
+        )
 
         return SchedulerOutput(
             scheduled_requests=scheduled_requests,
