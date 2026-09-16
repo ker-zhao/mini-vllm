@@ -8,15 +8,12 @@ import pytest
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
-# 模型名称
-MODEL_NAME = "Qwen/Qwen3.5-0.8B"
-
 
 @pytest.fixture(scope="module")
-def tokenizer():
-    """加载 tokenizer（在线）"""
+def tokenizer(qwen35_model_path):
+    """加载 tokenizer（从本地路径）"""
     try:
-        return AutoTokenizer.from_pretrained(MODEL_NAME, trust_remote_code=True)
+        return AutoTokenizer.from_pretrained(qwen35_model_path, trust_remote_code=True)
     except Exception as e:
         pytest.skip(f"Failed to load tokenizer: {e}")
 
