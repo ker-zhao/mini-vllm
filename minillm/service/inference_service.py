@@ -1,5 +1,6 @@
 """Inference service wrapper for the Engine."""
 
+import codecs
 import logging
 import time
 from collections.abc import Iterator
@@ -209,11 +210,16 @@ class InferenceService:
 
             # 流式生成
             token_count = 0
-            generated_token_ids = []  # 累积所有生成的 token
-            previous_text = ""  # 记录上一次成功解码的完整文本
+            generated_token_ids = []  # 累积所有生成的 token（用于回退方案）
+            previous_text = ""  # 记录上一次成功解码的完整文本（用于回退方案）
 
             # 检查 tokenizer 是否支持 convert_ids_to_tokens (byte-level)
             has_byte_tokens = hasattr(self.tokenizer.tokenizer, "convert_ids_to_tokens")
+
+            # 为 byte-level tokenizer 初始化增量解码器（O(n) 优化）
+            decoder = None
+            if has_byte_tokens:
+                decoder = codecs.getincrementaldecoder("utf-8")(errors="ignore")
 
             for token_id, logprob in self.engine.generate_stream(request):
                 token_count += 1
@@ -221,30 +227,21 @@ class InferenceService:
 
                 token_text = ""
 
-                if has_byte_tokens:
-                    # 对于 byte-level tokenizer (如 Qwen)，使用字节累积方式
-                    # 将所有 token 转换为字节并拼接
+                if has_byte_tokens and decoder is not None:
+                    # 对于 byte-level tokenizer (如 Qwen)，使用增量解码器
+                    # 优化：O(n) 复杂度，每次只处理新增的 token
                     try:
-                        all_token_bytes = self.tokenizer.tokenizer.convert_ids_to_tokens(
-                            generated_token_ids
-                        )
-                        accumulated_bytes = b""
-                        for token_item in all_token_bytes:
-                            if isinstance(token_item, bytes):
-                                accumulated_bytes += token_item
-                            else:
-                                # 如果不是 bytes，说明是特殊 token，跳过
-                                pass
+                        # 1. 获取当前 token 的字节表示
+                        new_token_bytes = self.tokenizer.tokenizer.convert_ids_to_tokens([token_id])
 
-                        # 尝试解码累积的字节，使用 'ignore' 忽略不完整的序列
-                        current_text = accumulated_bytes.decode("utf-8", errors="ignore")
-
-                        # 计算增量文本
-                        token_text = current_text[len(previous_text) :]
-                        previous_text = current_text
+                        # 2. 增量解码（decoder 内部维护未完成字节的缓冲区）
+                        if new_token_bytes and isinstance(new_token_bytes[0], bytes):
+                            # final=False: 允许保留不完整的 UTF-8 序列供下次使用
+                            token_text = decoder.decode(new_token_bytes[0], final=False)
+                        # 如果不是 bytes，说明是特殊 token，token_text 保持为空
 
                     except Exception:
-                        # 如果出错，回退到标准解码
+                        # 如果出错，回退到标准解码方式
                         current_text = self.tokenizer.decode(generated_token_ids)
                         token_text = current_text[len(previous_text) :]
                         previous_text = current_text
@@ -254,14 +251,32 @@ class InferenceService:
                     token_text = current_text[len(previous_text) :]
                     previous_text = current_text
 
-                yield {
-                    "request_id": request_id,
-                    "token_id": token_id,
-                    "token_text": token_text,
-                    "logprob": logprob,
-                    "index": token_count - 1,
-                    "finish_reason": None,
-                }
+                # 优化：只 yield 非空的 token_text，减少网络流量
+                if token_text:
+                    yield {
+                        "request_id": request_id,
+                        "token_id": token_id,
+                        "token_text": token_text,
+                        "logprob": logprob,
+                        "index": token_count - 1,
+                        "finish_reason": None,
+                    }
+
+            # 处理 decoder 中可能残留的字节（最后的不完整序列）
+            if has_byte_tokens and decoder is not None:
+                try:
+                    final_text = decoder.decode(b"", final=True)
+                    if final_text:
+                        yield {
+                            "request_id": request_id,
+                            "token_id": None,
+                            "token_text": final_text,
+                            "logprob": None,
+                            "index": token_count,
+                            "finish_reason": None,
+                        }
+                except Exception:
+                    pass  # 忽略 final 解码错误
 
             # 最后一个 chunk，包含完成信息
             elapsed = time.time() - start_time
