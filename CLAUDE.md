@@ -64,6 +64,11 @@ mypy .
 pre-commit run --all-files
 ```
 
+**重要提醒**：
+- **在每次 git commit 之前，务必先运行 `pre-commit run --all-files`**
+- pre-commit 会自动检查和格式化代码，避免提交失败后重复操作
+- 如果 pre-commit 修改了文件，需要重新 `git add` 后再提交
+
 ### 启动服务
 ```bash
 # 基本启动（需要提供模型路径）
