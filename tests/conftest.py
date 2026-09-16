@@ -178,6 +178,7 @@ def http_test_client(qwen1_model_path):
     from fastapi.testclient import TestClient
 
     from minillm.server.app import create_app
+    from minillm.server.dependencies import get_inference_service
 
     print(f"\n[conftest] 创建 FastAPI app: {qwen1_model_path}")
 
@@ -198,3 +199,10 @@ def http_test_client(qwen1_model_path):
 
     # 清理
     print("\n[conftest] 清理 FastAPI TestClient")
+    try:
+        # 关闭 InferenceService 的 AsyncEngine
+        inference_service = get_inference_service()
+        inference_service.shutdown(timeout=5.0)
+        print("[conftest] InferenceService 已关闭")
+    except Exception as e:
+        print(f"[conftest] 清理 InferenceService 时出错: {e}")

@@ -8,6 +8,7 @@ from collections.abc import Iterator
 import torch
 
 from minillm import Engine, SchedulerConfig
+from minillm.async_engine import AsyncEngine
 from minillm.generation.request import GenerationRequest
 from minillm.models.base_model import BaseModel
 from minillm.scheduler import SchedulingPolicy
@@ -20,7 +21,7 @@ class InferenceService:
     """
     推理服务封装
 
-    对 Engine 进行高级封装，提供请求验证、错误处理、并发控制等功能
+    使用 AsyncEngine 提供线程安全的并发推理能力。
     """
 
     def __init__(
@@ -66,9 +67,13 @@ class InferenceService:
 
         # 创建引擎
         # 传递 model.config 给 Engine，以便 Scheduler 可以初始化 BlockManager
-        self.engine = Engine(
+        engine = Engine(
             model, scheduler_config=scheduler_config, device=device, model_config=model.config
         )
+
+        # 包装为 AsyncEngine
+        self.async_engine = AsyncEngine(engine, tokenizer)
+        self.async_engine.start()
 
         # 统计信息
         self._total_requests = 0
@@ -76,6 +81,7 @@ class InferenceService:
         self._total_time = 0.0
 
         logger.info(f"InferenceService initialized with max_concurrent={max_concurrent}")
+        logger.info("AsyncEngine started for concurrent request handling")
 
     def generate(
         self,
@@ -125,8 +131,9 @@ class InferenceService:
                 request_id=request_id,
             )
 
-            # 生成
-            sequence = self.engine.generate(request)
+            # 提交到异步引擎并等待结果
+            future = self.async_engine.submit_request(request)
+            sequence = future.result(timeout=60.0)
 
             # Decode
             generated_text = self.tokenizer.decode(sequence.generated_token_ids)
@@ -157,7 +164,7 @@ class InferenceService:
             return result
 
         except Exception as e:
-            logger.error(f"Generation failed: {e}")
+            logger.error(f"Generation failed: {e}", exc_info=True)
             raise
 
     def generate_stream(
@@ -221,7 +228,8 @@ class InferenceService:
             if has_byte_tokens:
                 decoder = codecs.getincrementaldecoder("utf-8")(errors="ignore")
 
-            for token_id, logprob in self.engine.generate_stream(request):
+            # 提交到异步引擎并迭代结果
+            for token_id, logprob in self.async_engine.submit_stream_request(request):
                 token_count += 1
                 generated_token_ids.append(token_id)
 
@@ -334,8 +342,8 @@ class InferenceService:
 
             start_time = time.time()
 
-            # 创建请求
-            requests = []
+            # 创建请求并提交到异步引擎
+            futures = []
             for i, prompt in enumerate(prompts):
                 prompt_ids = torch.tensor(self.tokenizer.encode(prompt))
                 request = GenerationRequest(
@@ -347,15 +355,14 @@ class InferenceService:
                     top_k=top_k,
                     request_id=f"batch-{int(time.time() * 1000)}-{i}",
                 )
-                requests.append(request)
+                future = self.async_engine.submit_request(request)
+                futures.append((prompt, future))
 
-            # 批量生成
-            sequences = self.engine.generate_batch(requests)
-
-            # 构建响应
+            # 等待所有结果
             results = []
             total_tokens = 0
-            for prompt, sequence in zip(prompts, sequences, strict=False):
+            for prompt, future in futures:
+                sequence = future.result(timeout=60.0)
                 generated_text = self.tokenizer.decode(sequence.generated_token_ids)
                 total_tokens += sequence.num_generated_tokens
 
@@ -411,7 +418,7 @@ class InferenceService:
             是否成功中止
         """
         try:
-            self.engine.abort_request(request_id)
+            self.async_engine.engine.abort_request(request_id)
             logger.info(f"Request {request_id} aborted")
             return True
         except Exception as e:
@@ -425,10 +432,11 @@ class InferenceService:
         Returns:
             统计信息字典
         """
-        engine_stats = self.engine.get_stats()
+        async_stats = self.async_engine.get_stats()
 
         return {
-            "engine": engine_stats,
+            "engine": async_stats["engine"],
+            "async": async_stats["async"],
             "service": {
                 "total_requests": self._total_requests,
                 "total_tokens_generated": self._total_tokens_generated,
@@ -445,3 +453,21 @@ class InferenceService:
         self._total_tokens_generated = 0
         self._total_time = 0.0
         logger.info("Stats reset")
+
+    def shutdown(self, timeout: float = 10.0) -> None:
+        """关闭推理服务
+
+        Args:
+            timeout: 等待异步引擎停止的超时时间（秒）
+        """
+        logger.info("Shutting down InferenceService...")
+        self.async_engine.stop(timeout=timeout)
+        logger.info("InferenceService shut down")
+
+    def __del__(self):
+        """析构函数，确保清理资源"""
+        try:
+            if hasattr(self, "async_engine") and self.async_engine._running:
+                self.shutdown(timeout=5.0)
+        except Exception:
+            pass  # 忽略清理错误
