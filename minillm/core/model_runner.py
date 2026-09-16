@@ -117,14 +117,21 @@ class ModelRunner:
             cu_seqlens,
         ) = self._prepare_paged_attention_inputs(scheduler_output, request_ids)
 
-        # 2. 模型前向传播（使用 Paged Attention）
+        # 2. 获取物理 KV cache
+        key_cache, value_cache = self.block_manager.get_all_kv_cache()
+
+        # 3. 准备 past_key_values（每层都是 (key_cache, value_cache)）
+        num_layers = key_cache.shape[0]
+        past_key_values = [(key_cache[i], value_cache[i]) for i in range(num_layers)]
+
+        # 4. 模型前向传播（使用 Paged Attention）
         with torch.no_grad():
             logits = self.model(
                 batch_input_ids,
+                past_key_values=past_key_values,
                 block_tables=block_tables,
                 context_lens=context_lens,
                 cu_seqlens=cu_seqlens,
-                kv_caches=self.block_manager.get_all_kv_cache(),
                 use_cache=False,  # Paged Attention 不需要返回 KV cache
             )
 
@@ -175,10 +182,14 @@ class ModelRunner:
             if sequence.is_prefill:
                 # Prefill: 使用完整 prompt
                 input_ids = sequence.prompt_token_ids
+                # Prefill 阶段：context_len 为 0（还没有缓存的 KV）
+                context_len = 0
             else:
                 # Decode: 使用最后生成的 token
                 last_token_id = sequence.generated_token_ids[-1]
                 input_ids = torch.tensor([last_token_id], dtype=torch.long, device=self.device)
+                # Decode 阶段：context_len 为已填充的 token 数（包括 prompt + 已生成的 tokens）
+                context_len = sequence.block_table.num_filled_tokens
 
             batch_input_ids_list.append(input_ids)
             num_tokens_per_seq.append(len(input_ids))
@@ -187,8 +198,8 @@ class ModelRunner:
             block_table = sequence.block_table
             block_tables_list.append(block_table.block_ids)
 
-            # 准备 context_len（已填充的 token 数）
-            context_lens_list.append(block_table.num_filled_tokens)
+            # 准备 context_len
+            context_lens_list.append(context_len)
 
         # 拼接所有序列的 input_ids
         batch_input_ids = torch.cat(batch_input_ids_list, dim=0).to(self.device)

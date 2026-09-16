@@ -31,12 +31,12 @@ client = openai.OpenAI(base_url="http://localhost:8000/v1", api_key="dummy")
 # print("\n" + "#" * 60)
 
 # # Completion
-# response = client.completions.create(
-#     model="qwen-1.8b", prompt="中国的首都是", max_tokens=100, temperature=0.0
-# )
+response = client.completions.create(
+    model="qwen-1.8b", prompt="中国的首都是", max_tokens=100, temperature=0.0
+)
 
-# print(response.choices[0].text)
-# print("#" * 60)
+print(response.choices[0].text)
+print("#" * 60)
 
 # Completion steam
 
