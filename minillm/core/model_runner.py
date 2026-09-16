@@ -1,5 +1,7 @@
 """Model runner for batch execution."""
 
+import logging
+
 import torch
 
 from minillm.core.model_runner_output import ModelRunnerOutput
@@ -7,6 +9,8 @@ from minillm.generation.sampler import Sampler
 from minillm.generation.sequence import Sequence
 from minillm.models.base_model import BaseModel
 from minillm.scheduler.scheduler_output import SchedulerOutput
+
+logger = logging.getLogger(__name__)
 
 
 class ModelRunner:
@@ -182,6 +186,11 @@ class ModelRunner:
             if sequence.is_prefill:
                 # Prefill: 使用完整 prompt
                 input_ids = sequence.prompt_token_ids
+                # 确保在正确的设备上
+                if not isinstance(input_ids, torch.Tensor):
+                    input_ids = torch.tensor(input_ids, dtype=torch.long, device=self.device)
+                elif input_ids.device != torch.device(self.device):
+                    input_ids = input_ids.to(self.device)
                 # Prefill 阶段：context_len 为 0（还没有缓存的 KV）
                 context_len = 0
             else:

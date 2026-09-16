@@ -128,8 +128,9 @@ class TestQwenPagedAttentionEquivalence:
         key_cache, value_cache = block_manager.get_all_kv_cache()
 
         # 为每层准备 past_key_values
+        # key_cache 和 value_cache 的形状: [num_layers, num_blocks, block_size, num_kv_heads, head_dim]
         num_layers = model.config.num_hidden_layers
-        past_key_values_paged = [(key_cache, value_cache) for _ in range(num_layers)]
+        past_key_values_paged = [(key_cache[i], value_cache[i]) for i in range(num_layers)]
 
         input_ids_flat, block_tables, context_lens, cu_seqlens, _ = (
             self._prepare_paged_attention_inputs(block_manager, input_ids, context_len=0)
@@ -200,7 +201,7 @@ class TestQwenPagedAttentionEquivalence:
         block_manager = self._create_block_manager(model)
         key_cache, value_cache = block_manager.get_all_kv_cache()
         num_layers = model.config.num_hidden_layers
-        past_key_values_paged = [(key_cache, value_cache) for _ in range(num_layers)]
+        past_key_values_paged = [(key_cache[i], value_cache[i]) for i in range(num_layers)]
 
         input_ids_flat, block_tables, context_lens, cu_seqlens, block_ids = (
             self._prepare_paged_attention_inputs(block_manager, input_ids_prefill, context_len=0)
@@ -320,7 +321,7 @@ class TestQwenPagedAttentionEquivalence:
         block_manager = self._create_block_manager(model, num_blocks=300)
         key_cache, value_cache = block_manager.get_all_kv_cache()
         num_layers = model.config.num_hidden_layers
-        past_key_values_paged = [(key_cache, value_cache) for _ in range(num_layers)]
+        past_key_values_paged = [(key_cache[i], value_cache[i]) for i in range(num_layers)]
 
         current_context_len = 0
         block_ids = None
@@ -412,7 +413,7 @@ class TestQwenPagedAttentionEquivalence:
             block_manager = self._create_block_manager(model)
             key_cache, value_cache = block_manager.get_all_kv_cache()
             num_layers = model.config.num_hidden_layers
-            past_key_values_paged = [(key_cache, value_cache) for _ in range(num_layers)]
+            past_key_values_paged = [(key_cache[i], value_cache[i]) for i in range(num_layers)]
 
             (
                 input_ids_flat,

@@ -1,8 +1,12 @@
 """Triton kernel implementation of paged attention."""
 
+import logging
+
 import torch
 import triton
 import triton.language as tl
+
+logger = logging.getLogger(__name__)
 
 # ============================================================================
 # KV Cache 写入 Kernel
@@ -339,7 +343,7 @@ def _paged_attention_prefill_kernel(
         other=0.0,
     )
 
-    # Online softmax 初始化
+    # Online softmax 初始化（累加器使用 fp32 保证数值稳定性）
     m_i = tl.zeros([block_m], dtype=tl.float32) - float("inf")  # max score
     l_i = tl.zeros([block_m], dtype=tl.float32)  # sum of exp(score - max)
     acc = tl.zeros([block_m, head_dim], dtype=tl.float32)  # accumulated output
@@ -392,34 +396,36 @@ def _paged_attention_prefill_kernel(
             key_cache_ptr + cache_offs,
             mask=kv_valid[:, None] & (offs_d[None, :] < head_dim) & should_process,
             other=0.0,
-        )  # [block_size, head_dim]
+        )  # [block_size, head_dim], 保持 fp16
 
         v = tl.load(
             value_cache_ptr + cache_offs,
             mask=kv_valid[:, None] & (offs_d[None, :] < head_dim) & should_process,
             other=0.0,
-        )  # [block_size, head_dim]
+        )  # [block_size, head_dim], 保持 fp16
 
         # 转置 K: [block_size, head_dim] -> [head_dim, block_size]
         k = tl.trans(k)  # [head_dim, block_size]
 
         # 计算 QK^T: [BLOCK_M, head_dim] @ [head_dim, block_size] = [BLOCK_M, block_size]
-        qk = tl.dot(q, k) * scale
+        # 确保 q 和 k 类型一致后再做矩阵乘法
+        # 使用 k 的数据类型（通常是 fp16）进行高效计算
+        q_compute = q.to(k.dtype)
+        qk = tl.dot(q_compute, k)  # fp16 矩阵乘法，高效
+        qk = qk.to(tl.float32) * scale  # 转 fp32 后再 scale，用于 softmax
         qk = tl.where(mask, qk, float("-inf"))
 
-        # Online softmax 更新
+        # Online softmax 更新（fp32）
         m_ij = tl.maximum(m_i, tl.max(qk, axis=1))  # [BLOCK_M]
         alpha = tl.exp(m_i - m_ij)  # [BLOCK_M]
-        p = tl.exp(qk - m_ij[:, None])  # [BLOCK_M, block_size]
+        p = tl.exp(qk - m_ij[:, None])  # [BLOCK_M, block_size], fp32
 
         # 更新累积输出: acc = acc * alpha + p @ v
         acc = acc * alpha[:, None]  # [BLOCK_M, head_dim]
-        # 将 v 转换为 float32 以匹配 p 的 dtype（online softmax 中间计算使用 fp32）
-        v_fp32 = v.to(tl.float32)
-        pv = tl.dot(
-            p, v_fp32
-        )  # [BLOCK_M, block_size] @ [block_size, head_dim] -> [BLOCK_M, head_dim]
-        acc = acc + pv
+        # p 是 fp32，转回 v 的类型做矩阵乘法
+        p_compute = p.to(v.dtype)
+        pv = tl.dot(p_compute, v)  # 用原始精度计算
+        acc = acc + pv.to(tl.float32)  # 转 fp32 后累加
 
         # 更新累积和
         l_i = l_i * alpha + tl.sum(p, axis=1)  # [BLOCK_M]
@@ -547,6 +553,13 @@ def paged_attention_decode_triton(
     num_kv_heads = key_cache.shape[2]
     max_num_blocks = block_tables.shape[1]
 
+    # 确保所有形状参数都是 Python int（Triton constexpr 需要）
+    batch_size = int(batch_size)
+    num_heads = int(num_heads)
+    num_kv_heads = int(num_kv_heads)
+    head_dim = int(head_dim)
+    max_num_blocks = int(max_num_blocks)
+
     # 分配输出
     output = torch.empty_like(query)
 
@@ -618,6 +631,13 @@ def paged_attention_prefill_triton(
     max_num_blocks = block_tables.shape[1]
     batch_size = block_tables.shape[0]
 
+    # 确保所有形状参数都是 Python int（Triton constexpr 需要）
+    num_heads = int(num_heads)
+    num_kv_heads = int(num_kv_heads)
+    head_dim = int(head_dim)
+    max_num_blocks = int(max_num_blocks)
+    batch_size = int(batch_size)
+
     # 确保 cu_seqlens 和 context_lens 是 int32 类型
     if cu_seqlens.dtype != torch.int32:
         cu_seqlens = cu_seqlens.to(torch.int32)
@@ -630,8 +650,9 @@ def paged_attention_prefill_triton(
         seq_len = int(cu_seqlens[i + 1].item() - cu_seqlens[i].item())
         max_seq_len = max(max_seq_len, seq_len)
 
-    # 选择 block 大小（参考 vLLM）
-    block_m = 32 if query.dtype == torch.float32 else 64
+    # 选择 block 大小（降低以避免 shared memory 超限）
+    # 硬件限制: 101376 bytes, 需要为 Q/K/V 和中间结果预留空间
+    block_m = 32
 
     # 分配输出
     output = torch.empty_like(query)

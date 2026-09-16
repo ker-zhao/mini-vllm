@@ -219,20 +219,18 @@ class QwenAttention(nn.Module):
         value_states = v  # [num_tokens, num_heads, head_dim]
 
         # 使用 Paged Attention 计算
-        # 获取当前层的 KV cache
-        layer_key_cache = key_cache[self.layer_idx]  # [num_blocks, block_size, num_heads, head_dim]
-        layer_value_cache = value_cache[self.layer_idx]
-
+        # 注意：key_cache 和 value_cache 已经是当前层的缓存
+        # 不需要再次索引 [self.layer_idx]
         attn_output = paged_attention(
             query=query_states,
             key=key_states,
             value=value_states,
-            key_cache=layer_key_cache,
-            value_cache=layer_value_cache,
+            key_cache=key_cache,  # 已经是当前层的，不需要再索引
+            value_cache=value_cache,  # 已经是当前层的，不需要再索引
             block_tables=block_tables,
             context_lens=context_lens,
             cu_seqlens=cu_seqlens,
-            block_size=layer_key_cache.shape[1],
+            block_size=key_cache.shape[1],  # 修改为 shape[1]（block_size）
             scale=self.scaling,
             num_kv_groups=1,  # Qwen 使用标准 MHA，不是 GQA
         )  # [num_tokens, num_heads, head_dim]
