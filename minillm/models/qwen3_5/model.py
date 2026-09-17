@@ -283,6 +283,7 @@ class Qwen3_5ForCausalLM(nn.Module):
         max_new_tokens: int = 50,
         temperature: float = 1.0,
         top_k: int | None = None,
+        eos_token_id: int | None = None,
     ) -> torch.Tensor:
         """
         简单的贪婪生成
@@ -292,6 +293,7 @@ class Qwen3_5ForCausalLM(nn.Module):
             max_new_tokens: 最大生成 token 数
             temperature: 温度参数（0 表示贪婪采样）
             top_k: Top-K 采样
+            eos_token_id: EOS token ID，遇到时停止生成
 
         Returns:
             generated_ids: [batch, seq_len + max_new_tokens]
@@ -324,6 +326,10 @@ class Qwen3_5ForCausalLM(nn.Module):
 
         generated_ids = torch.cat([generated_ids, next_token], dim=1)
 
+        # 检查是否遇到 EOS token
+        if eos_token_id is not None and next_token.item() == eos_token_id:
+            return generated_ids
+
         # Decode 阶段（逐个生成）
         for _ in range(max_new_tokens - 1):
             logits, kv_caches = self(
@@ -352,5 +358,9 @@ class Qwen3_5ForCausalLM(nn.Module):
                     next_token = next_token_logits.argmax(dim=-1, keepdim=True)
 
             generated_ids = torch.cat([generated_ids, next_token], dim=1)
+
+            # 检查是否遇到 EOS token
+            if eos_token_id is not None and next_token.item() == eos_token_id:
+                break
 
         return generated_ids

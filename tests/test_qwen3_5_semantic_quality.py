@@ -117,12 +117,16 @@ def generate_text(
     device = next(model.parameters()).device
     input_ids = input_ids.to(device)
 
+    # 获取 EOS token ID
+    eos_token_id = tokenizer.eos_token_id
+
     with torch.no_grad():
         output_ids = model.generate(
             input_ids,
             max_new_tokens=max_new_tokens,
             temperature=temperature,
             top_k=50,
+            eos_token_id=eos_token_id,
         )
 
     # 提取生成的部分（去除输入）
