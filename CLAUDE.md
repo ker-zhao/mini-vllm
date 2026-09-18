@@ -2,15 +2,19 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## 语言规范
+
+**每次与用户沟通（包括解释、汇报、提问、总结）必须使用中文。**
+
 ## 项目概览
 
-miniLLM 是一个轻量级 LLM 推理引擎，实现了 Continuous Batching 和 PagedAttention 技术，提供 OpenAI 兼容的 API 接口。核心目标是在单 GPU 环境下实现高效的请理推理服务。
+miniLLM 是一个轻量级 LLM 推理引擎，实现了 Continuous Batching 和 PagedAttention 技术，提供 OpenAI 兼容的 API 接口。核心目标是在单 GPU 环境下实现高效的 LLM 推理服务。
 
 ## 开发命令
 
 ### 环境设置
 
-本项目使用 **uv** 作为包管理工具，并在虚拟环境中运行。
+本项目使用 **uv** 作为包管理工具，要求 **Python >= 3.12**，并在虚拟环境中运行。
 
 ```bash
 # 激活虚拟环境（必须）
@@ -33,6 +37,7 @@ pip install uv
 ```
 
 ### 测试
+
 ```bash
 # 运行所有测试
 pytest tests/ -v
@@ -51,7 +56,10 @@ pytest tests/ -n auto
 pytest tests/ --cov=minillm --cov-report=html
 ```
 
+PagedAttention / Triton 相关测试位于 `tests/attention/`。
+
 ### 代码质量
+
 ```bash
 # Ruff 检查和格式化
 ruff check .
@@ -70,6 +78,7 @@ pre-commit run --all-files
 - 如果 pre-commit 修改了文件，需要重新 `git add` 后再提交
 
 ### 启动服务
+
 ```bash
 # 基本启动（需要提供模型路径）
 minillm serve --model /path/to/model
@@ -80,22 +89,17 @@ minillm serve \
     --host 0.0.0.0 \
     --port 8000 \
     --device cuda \
-    --max-concurrent 8
+    --max-concurrent 8 \
+    --max-model-len 2048 \
+    --max-batch-tokens 2048 \
+    --scheduling-policy fcfs   # 可选 priority
 ```
 
 ### IDE 调试
 
-**配置步骤**：
 1. 复制环境配置文件：`cp .env.example .env.local`
 2. 修改 `.env.local` 中的模型路径等参数
-3. 在 VS Code 中按 F5 选择 "调试 miniLLM 服务器"
-
-**VS Code 配置**：
-- 使用 `.vscode/launch.json` 中的 "调试 miniLLM 服务器" 配置
-- 通过 `.env.local` 文件管理环境变量
-- 支持断点调试和变量监视
-
-详细说明请参考：`docs/DEBUGGING.md`
+3. 在 VS Code 中按 F5 选择 "调试 miniLLM 服务器"（配置位于 `.vscode/launch.json`，通过 `.env.local` 管理环境变量，支持断点调试和变量监视）
 
 ## 开发流程
 
@@ -108,28 +112,56 @@ minillm serve \
 ## 架构设计
 
 ### 请求处理流程
+
 ```
-用户请求 → FastAPI 路由 → InferenceService → Engine → ModelRunner → Model
-         ← SSE/JSON响应 ←   统计追踪   ← 调度器 ← Continuous Batching ← PagedAttention
+用户请求 → FastAPI 路由 (server/) → InferenceService (service/)
+        → AsyncEngine (请求队列 + 后台工作线程) → Engine → ModelRunner → Model
+         ← SSE/JSON 响应 ← 统计追踪 ← 调度器 ← Continuous Batching ← PagedAttention
 ```
 
 ### 核心组件关系
 
-1. **server/** - HTTP 层，处理 FastAPI 路由、OpenAI 协议适配、SSE 流式响应
-2. **service/** - 服务层，封装参数验证、统计信息、请求响应转换
-3. **core/** - 引擎层，包含 Engine 和 ModelRunner
-   - Engine: 管理调度器和执行器的协调
-   - ModelRunner: 实现 Continuous Batching，负责批次管理和模型调用
-4. **scheduler/** - 调度策略实现（FCFS、Priority）
-5. **attention/** - PagedAttention 实现
-   - `paged_attention_naive.py`: 朴素 PyTorch 实现
-   - `triton_*.py`: Triton 优化内核（prefill/decode）
-6. **generation/** - 采样策略（Greedy, Temperature, Top-K, Top-P）
-7. **models/** - 模型架构实现
+1. **server/** - HTTP 层，处理 FastAPI 路由（routes.py）、OpenAI 协议适配（schemas.py）、SSE 流式响应
+2. **service/** - 服务层，InferenceService 封装参数验证、统计信息、请求响应转换；ModelManager 负责模型加载与生命周期
+3. **async_engine.py** - 异步引擎，请求队列 + 单一后台工作线程，实现线程安全的并发推理，支持流式/非流式
+4. **engine.py + core/** - 引擎层，Engine 协调 Scheduler 和 ModelRunner；ModelRunner 实现 Continuous Batching，负责批次管理和模型调用
+5. **scheduler/** - 调度策略实现（FCFS、Priority）
+6. **attention/** - PagedAttention 实现
+   - `block_manager.py`、`block_table.py`、`cache_ops.py`：KV cache block 分配与读写
+   - `paged_attention_naive.py`：朴素 PyTorch 实现
+   - `paged_attention_triton.py`、`triton_attention_helpers.py`：Triton 优化内核（prefill/decode）
+   - `paged_attention_unified.py`、`triton_unified_attention.py`：统一注意力内核
+7. **generation/** - 采样策略（Greedy, Temperature, Top-K, Top-P）与 Sequence 状态管理
+8. **layers/** - 可复用模型层：RMSNorm、MLP、RotaryEmbedding、GDN 注意力（Qwen3.5 使用）
+9. **models/** - 模型架构实现
    - `qwen/`: Qwen 1/2 系列
-   - `qwen3_5/`: Qwen 3.5 系列（新架构）
+   - `qwen3_5/`: Qwen 3.5 系列（GDN 注意力 + 新的 RoPE 实现）
+   - 每个模型目录含 `model.py`、`decoder.py`、`attention.py`、`loader.py`
+10. **config/** - 模型配置（model_config.py、qwen3_5_config.py）
+11. **model_loader/** - 权重加载（base_loader.py、default_loader.py、weight_utils.py）
+12. **tokenizer/** - TokenizerWrapper（处理好 EOS token 默认值）
+
+### 模型注册机制
+
+模型注册表位于 `minillm/models/__init__.py`，使用 `register_model` 装饰器按 HuggingFace `config.json` 的 `architectures` 字段注册模型类和配置类：
+
+```python
+@register_model("QWenLMHeadModel", QWenConfig)
+class QWenLMHeadModel(nn.Module):
+    ...
+```
+
+添加新模型时：
+1. 在 `minillm/models/` 下创建模型目录
+2. 复用 `minillm/layers/` 中的通用层（RMSNorm、MLP、RotaryEmbedding 等）
+3. 用 `@register_model("架构名", 配置类)` 注册模型类
+4. 在 `minillm/models/__init__.py` 中导入新模型目录以触发注册
 
 ### 关键设计要点
+
+**AsyncEngine 线程模型**：
+- 多个 HTTP 线程并发提交请求到队列，单个后台工作线程运行统一的生成循环
+- 非流式请求通过 `Future` 返回结果，流式请求通过 `Queue` 逐 token 返回
 
 **Continuous Batching 实现**：
 - 使用 `Sequence` 对象跟踪每个请求的状态
@@ -139,14 +171,14 @@ minillm serve \
 
 **PagedAttention 设计**：
 - KV Cache 被分割成固定大小的 blocks（通常 16 个 token）
-- 使用 `BlockTable` 跟踪每个序列的物理 block 分配
+- 使用 `BlockManager` / `BlockTable` 跟踪每个序列的物理 block 分配
 - prefill 阶段：填充初始 prompt 的 KV cache
 - decode 阶段：逐 token 生成，复用已缓存的 KV
 
 **模型加载器架构**：
-- `ModelLoader` 自动处理分片权重（model-*.safetensors）
+- `DefaultModelLoader` 自动处理分片权重（model-*.safetensors）
 - 支持 SafeTensors 和 PyTorch 格式
-- 根据 config.json 中的 model_type 选择正确的模型类
+- 根据 config.json 的 `architectures` 字段从模型注册表选择模型类
 
 **服务器循环导入注意**：
 - `minillm/__init__.py` 不应导入 server 模块
@@ -164,13 +196,7 @@ minillm serve \
 
 当前已测试：
 - Qwen-1.8B (Qwen 一代架构)
-- Qwen3.5 系列（新的 RoPE 和注意力实现）
-
-添加新模型时：
-1. 在 `minillm/models/` 下创建模型目录
-2. 实现模型类，继承通用的层（RMSNorm, MLP, Attention）
-3. 在 `model_loader/loader.py` 的 `MODEL_REGISTRY` 中注册
-4. config.json 的 `model_type` 字段用于选择模型类
+- Qwen3.5 系列（GDN 注意力 + 新的 RoPE 和注意力实现）
 
 ## 注意事项
 
@@ -178,3 +204,5 @@ minillm serve \
 - 使用 Triton 内核时，BLOCK_SIZE 必须是 2 的幂且 ≤ 128
 - Continuous Batching 依赖于序列的 `is_finished()` 方法正确判断完成状态
 - 服务器的 tokenizer 初始化必须处理好 EOS token 的默认值
+- 慢速模型测试会加载数 GB 的权重，不要并行运行慢速测试
+- 禁止提交模型权重、API key、`.env.local` 或机器特定路径
