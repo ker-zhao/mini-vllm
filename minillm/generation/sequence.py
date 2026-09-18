@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 import torch
 
 from minillm.attention.block_table import BlockTable
+from minillm.models.base_model import PastKeyValues
 
 if TYPE_CHECKING:
     from minillm.generation.request import GenerationRequest
@@ -35,7 +36,7 @@ class Sequence:
     logprobs: list[float] = field(default_factory=list)
     finished: bool = False
     finish_reason: str | None = None
-    past_key_values: list[tuple[torch.Tensor, torch.Tensor]] | None = None
+    past_key_values: PastKeyValues | None = None
     num_computed_tokens: int = 0
     block_table: BlockTable | None = None
     request: "GenerationRequest | None" = None

@@ -109,7 +109,7 @@ def test_kv_cache(qwen35_model):
     input_ids_2 = torch.randint(0, qwen35_model.config.vocab_size, (batch_size, 1), device=device)
 
     with torch.no_grad():
-        logits_2, kv_caches_2 = qwen35_model(input_ids_2, kv_caches=kv_caches)
+        logits_2, kv_caches_2 = qwen35_model(input_ids_2, past_key_values=kv_caches)
 
     # 检查输出
     assert logits_2.shape == (batch_size, 1, qwen35_model.config.vocab_size)

@@ -264,18 +264,20 @@ class Qwen3_5GatedDeltaNet(nn.Module):
         self,
         hidden_states: torch.Tensor,
         attention_mask: torch.Tensor | None = None,
-        kv_cache: torch.Tensor | None = None,
-    ) -> tuple[torch.Tensor, torch.Tensor | None]:
+        past_key_value: tuple[torch.Tensor | None, torch.Tensor | None] | None = None,
+    ) -> tuple[torch.Tensor, tuple[torch.Tensor, torch.Tensor]]:
         """
         Args:
             hidden_states: [batch, seq_len, hidden_size]
             attention_mask: 暂时忽略（TODO: 支持 padding mask）
-            kv_cache: 递归状态 [batch, num_heads, k_dim, v_dim]
+            past_key_value: (conv_state, recurrent_state)
+                - conv_state: 因果卷积状态 [batch, conv_dim, kernel_size - 1]
+                - recurrent_state: 递归状态 [batch, num_heads, k_dim, v_dim]
 
         Returns:
-            (output, new_kv_cache):
+            (output, new_past_key_value):
                 output: [batch, seq_len, hidden_size]
-                new_kv_cache: 更新后的递归状态
+                new_past_key_value: (new_conv_state, last_recurrent_state)
         """
         batch_size, seq_len, _ = hidden_states.shape
 
@@ -285,8 +287,16 @@ class Qwen3_5GatedDeltaNet(nn.Module):
         # 转置用于卷积 [batch, channels, seq_len]
         mixed_qkv = mixed_qkv.transpose(1, 2)
 
-        # 应用因果卷积
-        mixed_qkv = self.conv1d(mixed_qkv)[..., :seq_len]  # 去除 padding
+        # 应用因果卷积：拼接上一步的卷积状态，避免 decode 时丢失历史
+        # （等价于 padding=kernel_size-1 的因果卷积，但历史来自缓存的 conv_state）
+        pad = self.conv_kernel_size - 1
+        conv_state, recurrent_state = past_key_value if past_key_value is not None else (None, None)
+        if conv_state is None:
+            conv_state = mixed_qkv.new_zeros(batch_size, self.conv_dim, pad)
+        conv_input = torch.cat([conv_state, mixed_qkv], dim=-1)  # [batch, conv_dim, pad + seq_len]
+        mixed_qkv = F.conv1d(conv_input, self.conv1d.weight, self.conv1d.bias, groups=self.conv_dim)
+        new_conv_state = conv_input[..., -pad:] if pad > 0 else conv_input[..., :0]
+        new_conv_state = new_conv_state.contiguous()
 
         # 应用激活函数
         if self.activation == "silu":
@@ -333,7 +343,7 @@ class Qwen3_5GatedDeltaNet(nn.Module):
             value,
             g=g,
             beta=beta,
-            initial_state=kv_cache,
+            initial_state=recurrent_state,
             output_final_state=True,
             use_qk_l2norm_in_kernel=True,
         )
@@ -351,4 +361,4 @@ class Qwen3_5GatedDeltaNet(nn.Module):
         # 输出投影
         output = self.out_proj(core_attn_out)
 
-        return output, last_recurrent_state
+        return output, (new_conv_state, last_recurrent_state)

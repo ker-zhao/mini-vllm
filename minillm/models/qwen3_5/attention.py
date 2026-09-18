@@ -84,7 +84,7 @@ class Qwen3_5Attention(nn.Module):
         hidden_states: torch.Tensor,
         position_embeddings: tuple[torch.Tensor, torch.Tensor],
         attention_mask: torch.Tensor | None = None,
-        kv_cache: tuple[torch.Tensor, torch.Tensor] | None = None,
+        past_key_value: tuple[torch.Tensor, torch.Tensor] | None = None,
         block_tables: torch.Tensor | None = None,
         context_lens: torch.Tensor | None = None,
         cu_seqlens: torch.Tensor | None = None,
@@ -96,7 +96,7 @@ class Qwen3_5Attention(nn.Module):
             hidden_states: [batch, seq_len, hidden_size] 或 [num_tokens, hidden_size] (paged attention)
             position_embeddings: (cos, sin) 每个都是 [batch, seq_len, rotary_dim]
             attention_mask: [batch, 1, seq_len, seq_len] 或 None
-            kv_cache: 之前的 (key_cache, value_cache) 或 None (传统方式)
+            past_key_value: 之前的 (key_cache, value_cache) 或 None (传统方式)
             block_tables: [batch_size, max_num_blocks] (paged attention)
             context_lens: [batch_size] (paged attention)
             cu_seqlens: [batch_size + 1] (paged attention)
@@ -104,9 +104,9 @@ class Qwen3_5Attention(nn.Module):
             value_cache: [num_blocks, block_size, num_kv_heads, head_dim] (paged attention)
 
         Returns:
-            (attn_output, new_kv_cache):
+            (attn_output, new_past_key_value):
                 attn_output: [batch, seq_len, hidden_size] 或 [num_tokens, hidden_size]
-                new_kv_cache: (key_states, value_states) 用于下次生成 (传统方式)
+                new_past_key_value: (key_states, value_states) 用于下次生成 (传统方式)
         """
         # 检测是否使用 Paged Attention
         use_paged_attention = (
@@ -128,7 +128,7 @@ class Qwen3_5Attention(nn.Module):
                 value_cache,
             )
         return self._forward_traditional(
-            hidden_states, position_embeddings, attention_mask, kv_cache
+            hidden_states, position_embeddings, attention_mask, past_key_value
         )
 
     def _forward_traditional(
@@ -136,7 +136,7 @@ class Qwen3_5Attention(nn.Module):
         hidden_states: torch.Tensor,
         position_embeddings: tuple[torch.Tensor, torch.Tensor],
         attention_mask: torch.Tensor | None = None,
-        kv_cache: tuple[torch.Tensor, torch.Tensor] | None = None,
+        past_key_value: tuple[torch.Tensor, torch.Tensor] | None = None,
     ) -> tuple[torch.Tensor, tuple[torch.Tensor, torch.Tensor] | None]:
         """传统 KV cache 的 forward 实现"""
         batch_size, seq_len, _ = hidden_states.shape
@@ -170,8 +170,8 @@ class Qwen3_5Attention(nn.Module):
         query_states, key_states = apply_rotary_pos_emb(query_states, key_states, cos, sin)
 
         # 处理 KV cache
-        if kv_cache is not None:
-            key_cache, value_cache = kv_cache
+        if past_key_value is not None:
+            key_cache, value_cache = past_key_value
             key_states = torch.cat([key_cache, key_states], dim=2)
             value_states = torch.cat([value_cache, value_states], dim=2)
 

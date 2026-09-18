@@ -162,7 +162,7 @@ def test_attention_with_kv_cache():
     position_ids_2 = torch.tensor([[seq_len]])
     cos_2, sin_2 = rope(hidden_states_2, position_ids_2)
 
-    output_2, new_kv_cache = attn(hidden_states_2, (cos_2, sin_2), kv_cache=kv_cache)
+    output_2, new_kv_cache = attn(hidden_states_2, (cos_2, sin_2), past_key_value=kv_cache)
 
     # 检查输出形状
     assert output_2.shape == (batch_size, 1, hidden_size)
@@ -674,7 +674,7 @@ def test_gated_delta_net_forward_shape():
 
     hidden_states = torch.randn(batch_size, seq_len, hidden_size)
 
-    output, kv_cache = gdn(hidden_states)
+    output, (conv_state, kv_cache) = gdn(hidden_states)
 
     # 检查输出形状
     assert output.shape == (
@@ -683,9 +683,12 @@ def test_gated_delta_net_forward_shape():
         hidden_size,
     ), f"Expected shape {(batch_size, seq_len, hidden_size)}, got {output.shape}"
 
-    # 检查 kv_cache（递归状态）
+    # 检查 kv_cache（(conv_state, recurrent_state)）
+    assert conv_state is not None
+    # conv_state 形状: [batch, conv_dim, kernel_size - 1]
+    assert conv_state.shape == (batch_size, gdn.conv_dim, config.linear_conv_kernel_dim - 1)
+    # recurrent_state 形状: [batch, num_heads, k_dim, v_dim]
     assert kv_cache is not None
-    # kv_cache 形状: [batch, num_heads, k_dim, v_dim]
     assert kv_cache.shape[0] == batch_size
     assert kv_cache.shape[1] == config.linear_num_value_heads
 
@@ -717,7 +720,7 @@ def test_gated_delta_net_with_cache():
 
     # 第二次前向传播（使用 cache）
     hidden_states_2 = torch.randn(batch_size, seq_len_2, hidden_size)
-    output_2, new_kv_cache = gdn(hidden_states_2, kv_cache=kv_cache)
+    output_2, new_kv_cache = gdn(hidden_states_2, past_key_value=kv_cache)
 
     assert output_2.shape == (batch_size, seq_len_2, hidden_size)
     assert new_kv_cache is not None

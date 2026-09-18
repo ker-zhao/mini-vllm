@@ -215,7 +215,7 @@ def test_kv_cache_content():
         logits_paged, _ = model(
             input_ids=input_ids_prefill.view(-1),
             position_ids=position_ids_prefill,
-            kv_caches=kv_caches_paged,
+            past_key_values=kv_caches_paged,
             block_tables=block_tables,
             context_lens=context_lens_prefill,
             cu_seqlens=cu_seqlens_prefill,
@@ -255,7 +255,7 @@ def test_kv_cache_content():
     with torch.no_grad():
         logits_trad_decode, kv_caches_trad_decode = model(
             input_ids=next_token_trad.unsqueeze(0).unsqueeze(0),
-            kv_caches=kv_caches_trad,
+            past_key_values=kv_caches_trad,
             use_cache=True,
         )
 
@@ -309,7 +309,7 @@ def test_kv_cache_content():
         logits_paged_decode, _ = model(
             input_ids=next_token_paged.unsqueeze(0),
             position_ids=position_ids_decode,
-            kv_caches=kv_caches_paged_decode,
+            past_key_values=kv_caches_paged_decode,
             block_tables=block_tables,
             context_lens=context_lens_decode,
             cu_seqlens=cu_seqlens_decode,
@@ -417,7 +417,7 @@ def test_compare_kv_generation():
         logits_paged, _ = model(
             input_ids=input_ids_prefill.view(-1),
             position_ids=position_ids_prefill,
-            kv_caches=kv_caches_paged,
+            past_key_values=kv_caches_paged,
             block_tables=block_tables,
             context_lens=context_lens_prefill,
             cu_seqlens=cu_seqlens_prefill,
@@ -439,7 +439,7 @@ def test_compare_kv_generation():
     with torch.no_grad():
         logits_trad_decode, kv_caches_trad_decode = model(
             input_ids=next_token_trad.unsqueeze(0).unsqueeze(0),
-            kv_caches=kv_caches_trad,
+            past_key_values=kv_caches_trad,
             use_cache=True,
         )
     next_token_trad_2 = logits_trad_decode[0, -1, :].argmax()
@@ -475,7 +475,7 @@ def test_compare_kv_generation():
         logits_paged_decode, _ = model(
             input_ids=next_token_paged.unsqueeze(0),
             position_ids=position_ids_decode,
-            kv_caches=kv_caches_paged_decode,
+            past_key_values=kv_caches_paged_decode,
             block_tables=block_tables,
             context_lens=context_lens_decode,
             cu_seqlens=cu_seqlens_decode,

@@ -160,31 +160,46 @@ def device():
 # HTTP 测试 Fixtures
 # ============================================================================
 
+# HTTP 测试覆盖的模型（参数化，每个模型各跑一遍完整套件）
+HTTP_TEST_MODEL_KEYS = ["qwen1", "qwen35"]
+
+
+@pytest.fixture(scope="session", params=HTTP_TEST_MODEL_KEYS)
+def http_model_key(request):
+    """当前 HTTP 测试使用的模型标识"""
+    return request.param
+
 
 @pytest.fixture(scope="session")
-def http_test_client(qwen1_model_path):
+def http_model_path(http_model_key, request):
     """
-    Session-level FastAPI TestClient
+    当前 HTTP 测试使用的模型路径
 
-    整个测试会话中只创建一次 FastAPI app，所有 HTTP 测试共享此实例。
-    这样可以避免重复加载模型，大幅提升测试速度。
+    通过 request.getfixturevalue 按需解析，某个模型缺失时只 skip 对应参数。
+    """
+    if http_model_key == "qwen1":
+        return request.getfixturevalue("qwen1_model_path")
+    return request.getfixturevalue("qwen35_model_path")
 
-    Args:
-        qwen1_model_path: Qwen 1.8B 模型路径
 
-    Returns:
-        TestClient: FastAPI 测试客户端
+@pytest.fixture(scope="session")
+def http_test_client(http_model_key, http_model_path):
+    """
+    Session-level FastAPI TestClient（按模型参数化）
+
+    每个模型创建一次 FastAPI app。teardown 时完整释放资源
+    （AsyncEngine、模型权重、app_state），保证下一个模型加载时不会 OOM。
     """
     from fastapi.testclient import TestClient
 
     from minillm.server.app import create_app
-    from minillm.server.dependencies import get_inference_service
+    from minillm.server.dependencies import app_state, get_inference_service
 
-    print(f"\n[conftest] 创建 FastAPI app: {qwen1_model_path}")
+    print(f"\n[conftest] 创建 FastAPI app ({http_model_key}): {http_model_path}")
 
     # 创建应用（内部会加载模型）
     app = create_app(
-        model_path=qwen1_model_path,
+        model_path=http_model_path,
         device="cuda",
         max_concurrent=4,
         max_model_len=2048,
@@ -197,8 +212,8 @@ def http_test_client(qwen1_model_path):
 
     yield client
 
-    # 清理
-    print("\n[conftest] 清理 FastAPI TestClient")
+    # 清理：先关 AsyncEngine，再卸载模型权重，最后重置全局状态
+    print(f"\n[conftest] 清理 FastAPI TestClient ({http_model_key})")
     try:
         # 关闭 InferenceService 的 AsyncEngine
         inference_service = get_inference_service()
@@ -206,3 +221,15 @@ def http_test_client(qwen1_model_path):
         print("[conftest] InferenceService 已关闭")
     except Exception as e:
         print(f"[conftest] 清理 InferenceService 时出错: {e}")
+
+    try:
+        if app_state.model_manager is not None:
+            app_state.model_manager.unload()
+            print("[conftest] 模型已卸载")
+    except Exception as e:
+        print(f"[conftest] 卸载模型时出错: {e}")
+
+    app_state.inference_service = None
+    app_state.model_manager = None
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()

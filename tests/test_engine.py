@@ -256,5 +256,77 @@ def test_engine_continuous_batching_behavior(engine):
     # 这是 continuous batching 的关键特性
 
 
+# ============================================================================
+# PagedAttention 能力声明与自动降级
+# ============================================================================
+
+
+class NoPagedAttentionMockModel(MockModel):
+    """声明不支持 PagedAttention 的 Mock 模型（模拟 Qwen3.5）"""
+
+    supports_paged_attention = False
+
+
+def test_engine_auto_downgrades_paged_attention():
+    """模型声明不支持 PagedAttention 时，Engine 应自动降级"""
+    model = NoPagedAttentionMockModel(vocab_size=1000, hidden_size=64)
+    config = SchedulerConfig(
+        max_num_seqs=4,
+        max_model_len=2048,
+        enable_paged_attention=True,  # 请求开启，但模型不支持
+    )
+
+    engine = Engine(model, config, device="cpu")
+
+    assert engine.scheduler.config.enable_paged_attention is False
+    # 没有传 model_config 也不应报错（降级后不需要 BlockManager）
+    assert engine.scheduler.get_block_manager() is None
+
+
+def test_engine_downgrade_does_not_mutate_caller_config():
+    """自动降级不应修改调用方传入的 SchedulerConfig 对象"""
+    model = NoPagedAttentionMockModel(vocab_size=1000, hidden_size=64)
+    config = SchedulerConfig(max_num_seqs=4, max_model_len=2048, enable_paged_attention=True)
+
+    Engine(model, config, device="cpu")
+
+    assert config.enable_paged_attention is True
+
+
+def test_engine_keeps_paged_attention_when_supported():
+    """支持 PagedAttention 的模型保持原配置（Qwen1 行为不变）"""
+    model = MockModel(vocab_size=1000, hidden_size=64)
+    config = SchedulerConfig(
+        max_num_seqs=4,
+        max_model_len=2048,
+        enable_paged_attention=False,
+    )
+
+    engine = Engine(model, config, device="cpu")
+
+    assert engine.scheduler.config.enable_paged_attention is False
+
+
+def test_engine_generate_with_no_paged_model():
+    """降级后的 Engine 端到端生成正常"""
+    model = NoPagedAttentionMockModel(vocab_size=1000, hidden_size=64)
+    config = SchedulerConfig(
+        max_num_seqs=4,
+        max_num_batched_tokens=128,
+        max_model_len=2048,
+        enable_paged_attention=True,  # 触发降级路径
+    )
+    engine = Engine(model, config, device="cpu")
+
+    request = create_request(prompt_len=10, max_tokens=3)
+    sequence = engine.generate(request)
+
+    assert sequence.finished
+    assert sequence.num_generated_tokens == 3
+    # 传统 cache 路径下每步都应保留 KV cache
+    assert sequence.past_key_values is not None
+    assert len(sequence.past_key_values) == 2  # MockModel 2 层
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

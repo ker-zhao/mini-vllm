@@ -4,9 +4,18 @@ from collections.abc import Generator
 import torch
 import torch.nn as nn
 
+# 每层 KV cache 的统一格式：full_attention 层为 (key, value)，
+# 线性注意力层（如 Qwen3.5 GDN）为 (conv_state, recurrent_state)
+LayerCache = tuple[torch.Tensor, torch.Tensor]
+PastKeyValues = list[LayerCache]
+
 
 class BaseModel(nn.Module, ABC):
     """模型基类"""
+
+    # 模型是否支持 PagedAttention。不支持的模型（如含线性注意力层的 Qwen3.5）
+    # 会被 Engine 自动降级为传统连续 KV cache。
+    supports_paged_attention: bool = True
 
     @abstractmethod
     def load_weights(

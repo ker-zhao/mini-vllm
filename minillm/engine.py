@@ -1,5 +1,7 @@
 """Inference engine that integrates Scheduler and ModelRunner."""
 
+import dataclasses
+import logging
 from collections.abc import Iterator
 
 from minillm.core import ModelRunner
@@ -7,6 +9,8 @@ from minillm.generation.request import GenerationRequest
 from minillm.generation.sequence import Sequence
 from minillm.models.base_model import BaseModel
 from minillm.scheduler import Scheduler, SchedulerConfig
+
+logger = logging.getLogger(__name__)
 
 
 class Engine:
@@ -41,6 +45,17 @@ class Engine:
         # 初始化组件
         if scheduler_config is None:
             scheduler_config = SchedulerConfig()
+
+        # 模型声明不支持 PagedAttention 时自动降级为传统 KV cache
+        # （如 Qwen3.5：GDN 线性注意力层持有 recurrent state，无法分页）
+        if scheduler_config.enable_paged_attention and not getattr(
+            model, "supports_paged_attention", True
+        ):
+            logger.warning(
+                "%s 不支持 PagedAttention，已自动切换为传统 KV cache",
+                type(model).__name__,
+            )
+            scheduler_config = dataclasses.replace(scheduler_config, enable_paged_attention=False)
 
         self.scheduler = Scheduler(scheduler_config, model_config=model_config)
         self.model_runner = ModelRunner(

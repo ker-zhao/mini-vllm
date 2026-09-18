@@ -102,7 +102,7 @@ def test_qwen3_5_model_forward():
 
     # 使用 KV cache（增量生成）
     next_token = torch.randint(0, config.vocab_size, (batch_size, 1))
-    hidden_states_2, new_kv_caches = model(next_token, kv_caches=kv_caches)
+    hidden_states_2, new_kv_caches = model(next_token, past_key_values=kv_caches)
 
     assert hidden_states_2.shape == (batch_size, 1, config.hidden_size)
     assert len(new_kv_caches) == config.num_hidden_layers
@@ -208,6 +208,89 @@ def test_qwen3_5_batch_independence():
     # 检查结果一致性
     assert torch.allclose(logits_batch[0], logits_1[0], atol=1e-5)
     assert torch.allclose(logits_batch[1], logits_2[0], atol=1e-5)
+
+
+def test_supports_paged_attention_declaration():
+    """测试 PagedAttention 能力声明"""
+    from minillm.models.base_model import BaseModel
+
+    assert issubclass(Qwen3_5ForCausalLM, BaseModel)
+    # GDN 线性注意力层持有 recurrent state，无法分页
+    assert Qwen3_5ForCausalLM.supports_paged_attention is False
+
+
+def test_incremental_forward_matches_full_forward():
+    """分步 prefill+decode 与一次性 prefill 的 logits 应一致
+
+    覆盖两个 decode 路径的正确性：
+    - position_ids 需要从 past 长度推导偏移（RoPE 位置正确）
+    - GDN 的 conv_state 需要在 decode 时保留卷积历史
+    """
+    torch.manual_seed(42)
+    config = create_small_config()
+    model = Qwen3_5ForCausalLM(config)
+    model.eval()
+
+    prefill_len = 6  # 大于 1，覆盖 prefill；分步覆盖 decode
+    input_ids = torch.randint(0, config.vocab_size, (1, prefill_len))
+
+    with torch.no_grad():
+        # 分步：prefill n + decode 1
+        logits_step, past_key_values = model(input_ids)
+        next_token = logits_step[:, -1, :].argmax(dim=-1, keepdim=True)
+        logits_decode, past_key_values = model(next_token, past_key_values=past_key_values)
+
+        # 一次性：prefill n+1
+        full_ids = torch.cat([input_ids, next_token], dim=1)
+        logits_full, _ = model(full_ids)
+
+    # 最后一个位置的 logits 应一致（RoPE 位置和卷积历史都正确才有此结果）
+    assert torch.allclose(
+        logits_decode[:, -1, :], logits_full[:, -1, :], atol=1e-4
+    ), f"max diff: {(logits_decode[:, -1, :] - logits_full[:, -1, :]).abs().max().item()}"
+
+
+def test_short_prefill_conv_state_roundtrip():
+    """prefill 长度小于卷积核时 conv_state 的往返也应正确"""
+    torch.manual_seed(7)
+    config = create_small_config()
+    model = Qwen3_5ForCausalLM(config)
+    model.eval()
+
+    # prefill 长度 2 < conv_kernel_size 4，conv_state 需要补零参与
+    prefill_len = 2
+    input_ids = torch.randint(0, config.vocab_size, (1, prefill_len))
+
+    with torch.no_grad():
+        logits_step, past_key_values = model(input_ids)
+        next_token = logits_step[:, -1, :].argmax(dim=-1, keepdim=True)
+        logits_decode, _ = model(next_token, past_key_values=past_key_values)
+
+        full_ids = torch.cat([input_ids, next_token], dim=1)
+        logits_full, _ = model(full_ids)
+
+    assert torch.allclose(
+        logits_decode[:, -1, :], logits_full[:, -1, :], atol=1e-4
+    ), f"max diff: {(logits_decode[:, -1, :] - logits_full[:, -1, :]).abs().max().item()}"
+
+    # 线性注意力层的 cache 应为 (conv_state, recurrent_state)
+    linear_cache = past_key_values[0]
+    conv_state, recurrent_state = linear_cache
+    assert conv_state.shape == (1, model.model.layers[0].linear_attn.conv_dim, 3)
+    assert recurrent_state.dim() == 4
+
+
+def test_use_cache_false_returns_none():
+    """use_cache=False 时不返回 KV cache（与 Qwen1 约定一致）"""
+    config = create_small_config()
+    model = Qwen3_5ForCausalLM(config)
+    model.eval()
+
+    input_ids = torch.randint(0, config.vocab_size, (1, 4))
+    with torch.no_grad():
+        _, past_key_values = model(input_ids, use_cache=False)
+
+    assert past_key_values is None
 
 
 if __name__ == "__main__":

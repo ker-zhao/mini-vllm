@@ -7,7 +7,7 @@ import torch
 from minillm.core.model_runner_output import ModelRunnerOutput
 from minillm.generation.sampler import Sampler
 from minillm.generation.sequence import Sequence
-from minillm.models.base_model import BaseModel
+from minillm.models.base_model import BaseModel, PastKeyValues
 from minillm.scheduler.scheduler_output import SchedulerOutput
 
 logger = logging.getLogger(__name__)
@@ -240,7 +240,7 @@ class ModelRunner:
         self, scheduler_output: SchedulerOutput
     ) -> tuple[
         torch.Tensor | list[torch.Tensor],
-        list[list[tuple[torch.Tensor, torch.Tensor]]] | None,
+        list[PastKeyValues | None],
         list[str],
     ]:
         """
@@ -254,7 +254,6 @@ class ModelRunner:
         batch_input_ids_list = []
         batch_past_key_values = []
         request_ids = []
-        use_cache = True
 
         for scheduled_req in scheduler_output.scheduled_requests:
             request_id = scheduled_req.request_id
@@ -290,16 +289,16 @@ class ModelRunner:
             # 有 prefill 或长度不同：逐个处理（简化实现）
             # 未来优化：支持 variable-length batching
             batch_input_ids = batch_input_ids_list
-            # TODO: 这里可能有问题，如果prefill和decode混合，就会有错误，decode没cache就乱了。
-            use_cache = False  # 简化：单独处理时不使用 cache batching
 
-        return batch_input_ids, batch_past_key_values if use_cache else None, request_ids
+        # batch_past_key_values 按批次内下标排列：prefill 位为 None，decode 位为真实 cache。
+        # 混合批次时必须原样传给模型，否则 decode 序列会丢失历史。
+        return batch_input_ids, batch_past_key_values, request_ids
 
     def _forward_batch(
         self,
         batch_input_ids: torch.Tensor | list[torch.Tensor],
-        batch_past_key_values: list[list[tuple[torch.Tensor, torch.Tensor]]] | None,
-    ) -> tuple[list[torch.Tensor], list[list[tuple[torch.Tensor, torch.Tensor]]] | None]:
+        batch_past_key_values: list[PastKeyValues | None] | None,
+    ) -> tuple[list[torch.Tensor], list[PastKeyValues | None] | None]:
         """
         批量前向传播
 
@@ -420,9 +419,9 @@ class ModelRunner:
 
     def _organize_kv_caches(
         self,
-        new_past_key_values_list: list[list[tuple[torch.Tensor, torch.Tensor]]] | None,
+        new_past_key_values_list: list[PastKeyValues | None] | None,
         request_ids: list[str],
-    ) -> dict[str, list[tuple[torch.Tensor, torch.Tensor]]]:
+    ) -> dict[str, PastKeyValues]:
         """
         整理 KV Cache 输出
 
@@ -433,7 +432,7 @@ class ModelRunner:
         Returns:
             字典格式的 KV cache
         """
-        kv_caches: dict[str, list[tuple[torch.Tensor, torch.Tensor]]] = {}
+        kv_caches: dict[str, PastKeyValues] = {}
 
         if new_past_key_values_list is None:
             return kv_caches

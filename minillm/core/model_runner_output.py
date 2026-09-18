@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-import torch
+from minillm.models.base_model import PastKeyValues
 
 
 @dataclass
@@ -22,7 +22,7 @@ class ModelRunnerOutput:
 
     sampled_token_ids: dict[str, int]
     logprobs: dict[str, float]
-    kv_caches: dict[str, list[tuple[torch.Tensor, torch.Tensor]]] | None = None
+    kv_caches: dict[str, PastKeyValues] | None = None
 
     def __post_init__(self):
         if self.kv_caches is None:

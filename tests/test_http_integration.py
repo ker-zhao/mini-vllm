@@ -19,10 +19,13 @@ import torch
 
 from minillm import Engine, SchedulerConfig
 from minillm.generation import GenerationRequest
-from minillm.tokenizer import TokenizerWrapper
 
-# Baseline 结果缓存文件
-BASELINE_CACHE_FILE = "/tmp/minillm_baseline_cache.json"
+# Baseline 结果缓存目录（文件名带模型 key，两个模型各自缓存）
+BASELINE_CACHE_DIR = "/tmp"
+
+
+def _baseline_cache_path(model_key: str) -> Path:
+    return Path(BASELINE_CACHE_DIR) / f"minillm_baseline_cache_{model_key}.json"
 
 
 # ============================================================
@@ -31,9 +34,9 @@ BASELINE_CACHE_FILE = "/tmp/minillm_baseline_cache.json"
 
 
 @pytest.fixture(scope="module")
-def baseline_results(qwen1_model, qwen1_model_path):
-    """生成或加载 baseline 结果（module-level，只加载一次模型）"""
-    cache_path = Path(BASELINE_CACHE_FILE)
+def baseline_results(http_model_key, http_test_client):
+    """生成或加载 baseline 结果（module-level，按模型区分缓存文件）"""
+    cache_path = _baseline_cache_path(http_model_key)
     if cache_path.exists():
         print("\n✓ 从缓存加载 baseline 结果")
         with cache_path.open() as f:
@@ -41,15 +44,18 @@ def baseline_results(qwen1_model, qwen1_model_path):
 
     print("\n生成 Baseline 结果...")
 
-    # 使用共享的模型
-    model = qwen1_model
-    tokenizer = TokenizerWrapper(qwen1_model_path)
+    # 模型和 tokenizer 直接复用 HTTP 服务已加载的实例，避免第二份权重占显存
+    from minillm.server.dependencies import app_state
 
-    # 创建 Engine
+    model = app_state.model_manager.model
+    tokenizer = app_state.model_manager.tokenizer
+
+    # 创建 Engine（模型声明不支持 PagedAttention 时关闭，与 HTTP 服务行为一致）
     config = SchedulerConfig(
         eos_token_id=tokenizer.eos_token_id,
         max_model_len=2048,
         max_num_seqs=8,
+        enable_paged_attention=model.supports_paged_attention,
     )
     engine = Engine(model, config, model_config=model.config, device="cuda")
 
@@ -105,13 +111,11 @@ def baseline_results(qwen1_model, qwen1_model_path):
         }
 
     # 保存
-    cache_path = Path(BASELINE_CACHE_FILE)
     with cache_path.open("w") as f:
         json.dump(baseline_results, f, indent=2, ensure_ascii=False)
 
-    # 清理
+    # 清理（model 归 app_state 所有，不在这里释放）
     del engine
-    del model
     torch.cuda.empty_cache()
 
     print("✓ Baseline 生成完成\n")
@@ -467,7 +471,7 @@ class TestAPIAdvanced:
 
         for i, choice in enumerate(result["choices"]):
             assert choice["text"] is not None
-            print(f"  批量 {i+1}: {choice['text'][:30]}")
+            print(f"  批量 {i + 1}: {choice['text'][:30]}")
 
         print("✓ 批量处理测试通过")
 

@@ -82,6 +82,12 @@ class InferenceService:
         self._total_time = 0.0
 
         logger.info(f"InferenceService initialized with max_concurrent={max_concurrent}")
+        logger.info(
+            "PagedAttention %s",
+            "enabled"
+            if engine.scheduler.config.enable_paged_attention
+            else "disabled (traditional KV cache)",
+        )
         logger.info("AsyncEngine started for concurrent request handling")
 
     def generate(
@@ -242,14 +248,19 @@ class InferenceService:
                     # 对于 byte-level tokenizer (如 Qwen)，使用增量解码器
                     # 优化：O(n) 复杂度，每次只处理新增的 token
                     try:
-                        # 1. 获取当前 token 的字节表示
+                        # 1. 获取当前 token 的表示
                         new_token_bytes = self.tokenizer.tokenizer.convert_ids_to_tokens([token_id])
 
                         # 2. 增量解码（decoder 内部维护未完成字节的缓冲区）
                         if new_token_bytes and isinstance(new_token_bytes[0], bytes):
                             # final=False: 允许保留不完整的 UTF-8 序列供下次使用
                             token_text = decoder.decode(new_token_bytes[0], final=False)
-                        # 如果不是 bytes，说明是特殊 token，token_text 保持为空
+                        else:
+                            # 非 bytes（特殊 token，或 tokenizer 返回 str 形式如 Qwen3.5）：
+                            # 回退到累积解码，避免流式输出丢失全部内容
+                            current_text = self.tokenizer.decode(generated_token_ids)
+                            token_text = current_text[len(previous_text) :]
+                            previous_text = current_text
 
                     except Exception:
                         # 如果出错，回退到标准解码方式

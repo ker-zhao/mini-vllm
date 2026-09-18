@@ -44,25 +44,25 @@ class Qwen3_5DecoderLayer(nn.Module):
         hidden_states: torch.Tensor,
         position_embeddings: tuple[torch.Tensor, torch.Tensor] | None = None,
         attention_mask: torch.Tensor | None = None,
-        kv_cache: tuple[torch.Tensor, torch.Tensor] | torch.Tensor | None = None,
+        past_key_value: tuple[torch.Tensor, torch.Tensor] | None = None,
         block_tables: torch.Tensor | None = None,
         context_lens: torch.Tensor | None = None,
         cu_seqlens: torch.Tensor | None = None,
-    ) -> tuple[torch.Tensor, tuple[torch.Tensor, torch.Tensor] | torch.Tensor | None]:
+    ) -> tuple[torch.Tensor, tuple[torch.Tensor, torch.Tensor] | None]:
         """
         Args:
             hidden_states: [batch, seq_len, hidden_size] 或 [num_tokens, hidden_size]
             position_embeddings: (cos, sin) for RoPE，仅 full_attention 使用
             attention_mask: attention mask
-            kv_cache: KV cache，格式根据注意力类型不同而不同
-                - full_attention: (key_cache, value_cache) 或 paged KV cache
-                - linear_attention: recurrent_state
+            past_key_value: 上一层的缓存，格式根据注意力类型不同而不同
+                - full_attention: (key_cache, value_cache) 或 paged 物理缓存对
+                - linear_attention: (conv_state, recurrent_state)
             block_tables: [batch_size, max_num_blocks] (paged attention)
             context_lens: [batch_size] (paged attention)
             cu_seqlens: [batch_size + 1] (paged attention)
 
         Returns:
-            (hidden_states, new_kv_cache)
+            (hidden_states, new_past_key_value)
         """
         residual = hidden_states
 
@@ -74,18 +74,18 @@ class Qwen3_5DecoderLayer(nn.Module):
             hidden_states, new_kv_cache = self.linear_attn(
                 hidden_states,
                 attention_mask=attention_mask,
-                kv_cache=kv_cache,
+                past_key_value=past_key_value,
             )
         else:  # full_attention
             # 检测是否使用 Paged Attention
-            if block_tables is not None and isinstance(kv_cache, tuple) and len(kv_cache) == 2:
-                # Paged Attention: kv_cache 是 (key_cache, value_cache) 物理缓存
-                key_cache, value_cache = kv_cache
+            if block_tables is not None:
+                # Paged Attention: past_key_value 是 (key_cache, value_cache) 物理缓存
+                key_cache, value_cache = past_key_value
                 hidden_states, new_kv_cache = self.self_attn(
                     hidden_states,
                     position_embeddings=position_embeddings,
                     attention_mask=attention_mask,
-                    kv_cache=None,  # 不使用传统 KV cache
+                    past_key_value=None,  # 不使用传统 KV cache
                     block_tables=block_tables,
                     context_lens=context_lens,
                     cu_seqlens=cu_seqlens,
@@ -98,7 +98,7 @@ class Qwen3_5DecoderLayer(nn.Module):
                     hidden_states,
                     position_embeddings=position_embeddings,
                     attention_mask=attention_mask,
-                    kv_cache=kv_cache,
+                    past_key_value=past_key_value,
                 )
 
         # Residual connection

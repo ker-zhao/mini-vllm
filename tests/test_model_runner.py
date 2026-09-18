@@ -314,6 +314,51 @@ def test_execute_model_with_kv_cache(model_runner):
         assert len(new_kv) == 2  # 2 layers
 
 
+def test_execute_model_mixed_batch_keeps_decode_cache(model_runner):
+    """混合 prefill/decode 批次中，decode 序列的 cache 必须传入模型
+
+    回归测试：之前混合批次时 batch_past_key_values 被整体置 None，
+    decode 序列会丢失全部历史。
+    """
+    # Decode 序列（prefill 已完成，携带 10 个 token 的 cache）
+    decode_seq = create_sequence("req-decode", prompt_len=10, num_generated=1)
+    decode_seq.num_computed_tokens = 10
+    decode_seq.past_key_values = [
+        (torch.randn(1, 4, 10, 16), torch.randn(1, 4, 10, 16)),
+        (torch.randn(1, 4, 10, 16), torch.randn(1, 4, 10, 16)),
+    ]
+
+    # Prefill 序列（无 cache）
+    prefill_seq = create_sequence("req-prefill", prompt_len=20, num_generated=0)
+
+    scheduler_output = SchedulerOutput(
+        scheduled_requests=[
+            ScheduledRequest(request_id="req-decode", num_tokens=1),
+            ScheduledRequest(request_id="req-prefill", num_tokens=20),
+        ],
+        num_prefill_tokens=20,
+        num_decode_tokens=1,
+    )
+
+    running_sequences = {"req-decode": decode_seq, "req-prefill": prefill_seq}
+
+    output = model_runner.execute_model(scheduler_output, running_sequences)
+
+    assert output.num_requests == 2
+
+    # decode 序列的 cache 应在原有 10 个 token 上追加 1 个，而不是从零开始
+    decode_cache = output.kv_caches["req-decode"]
+    assert len(decode_cache) == 2  # 2 layers
+    key_cache, _ = decode_cache[0]
+    assert key_cache.shape[2] == 11, f"decode cache 长度应为 11，实际 {key_cache.shape[2]}"
+
+    # prefill 序列应生成全新 cache（长度 = prompt 长度）
+    prefill_cache = output.kv_caches["req-prefill"]
+    assert prefill_cache is not None
+    prefill_key, _ = prefill_cache[0]
+    assert prefill_key.shape[2] == 20
+
+
 # ============================================================================
 # 采样测试
 # ============================================================================
