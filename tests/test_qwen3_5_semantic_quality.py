@@ -125,7 +125,7 @@ def generate_text(
             input_ids,
             max_new_tokens=max_new_tokens,
             temperature=temperature,
-            top_k=50,
+            # top_k=50,
             eos_token_id=eos_token_id,
         )
 
@@ -252,7 +252,7 @@ def test_factual_knowledge(qwen35_model, tokenizer):
         print(f"Prompt: {prompt}")
 
         generated_text, _ = generate_text(
-            qwen35_model, tokenizer, prompt, max_new_tokens=15, temperature=0
+            qwen35_model, tokenizer, prompt, max_new_tokens=30, temperature=0
         )
         full_text = prompt + generated_text
         print(f"Full text: {full_text}")
