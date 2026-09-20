@@ -127,6 +127,56 @@ class TestServerSchemas:
         assert len(request.prompt) == 3
 
 
+class _FakeTokenizer:
+    """把每个字符当作一个 token 的极简 tokenizer"""
+
+    def encode(self, text, add_special_tokens=True):
+        return [ord(ch) for ch in text]
+
+
+class TestStopSequenceEncoding:
+    """测试 stop 参数到停止 token 序列的转换"""
+
+    def test_none_returns_none(self):
+        from minillm.server.routes import _encode_stop_sequences
+
+        assert _encode_stop_sequences(None, _FakeTokenizer()) is None
+
+    def test_single_string(self):
+        from minillm.server.routes import _encode_stop_sequences
+
+        assert _encode_stop_sequences("ab", _FakeTokenizer()) == [[ord("a"), ord("b")]]
+
+    def test_list_keeps_every_entry(self):
+        """stop 数组中的每一项都要生效，不能只取第一个"""
+        from minillm.server.routes import _encode_stop_sequences
+
+        result = _encode_stop_sequences(["a", "bc"], _FakeTokenizer())
+
+        assert result == [[ord("a")], [ord("b"), ord("c")]]
+
+    def test_empty_strings_are_dropped(self):
+        from minillm.server.routes import _encode_stop_sequences
+
+        assert _encode_stop_sequences(["", "a"], _FakeTokenizer()) == [[ord("a")]]
+        assert _encode_stop_sequences("", _FakeTokenizer()) is None
+
+    def test_stop_uses_no_special_tokens(self):
+        """停止字符串本身不该被特殊 token 修饰"""
+        from minillm.server.routes import _encode_stop_sequences
+
+        calls = []
+
+        class RecordingTokenizer:
+            def encode(self, text, add_special_tokens=True):
+                calls.append(add_special_tokens)
+                return [1]
+
+        _encode_stop_sequences("stop", RecordingTokenizer())
+
+        assert calls == [False]
+
+
 class TestAppState:
     """测试应用状态管理"""
 

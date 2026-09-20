@@ -28,6 +28,35 @@ from minillm.server.schemas import (
 router = APIRouter()
 
 
+def _encode_stop_sequences(stop, tokenizer) -> list[list[int]] | None:
+    """把 stop 参数编码为停止 token 序列列表
+
+    支持单个字符串或字符串数组；每个字符串编码成一个 token 序列，
+    匹配时按序列整体比对（而非命中其中任意一个 token）。
+
+    Args:
+        stop: stop 参数，str / list[str] / None
+        tokenizer: TokenizerWrapper
+
+    Returns:
+        停止 token 序列列表；未指定 stop 时返回 None
+    """
+    if not stop:
+        return None
+
+    stops = [stop] if isinstance(stop, str) else list(stop)
+    sequences = []
+    for text in stops:
+        if not text:
+            continue
+        # add_special_tokens=False：停止字符串本身不该被前后缀修饰
+        token_ids = tokenizer.encode(text, add_special_tokens=False)
+        if token_ids:
+            sequences.append(token_ids)
+
+    return sequences or None
+
+
 # ============================================================================
 # Chat Completion API
 # ============================================================================
@@ -47,15 +76,8 @@ async def chat_completions(request: ChatCompletionRequest):
         # 将消息转换为 prompt
         prompt = _messages_to_prompt(request.messages)
 
-        # 处理 stop tokens
-        stop_tokens = None
-        if request.stop:
-            tokenizer = model_manager.tokenizer
-            if isinstance(request.stop, str):
-                stop_tokens = tokenizer.encode(request.stop)
-            else:
-                # 取第一个停止字符串
-                stop_tokens = tokenizer.encode(request.stop[0]) if request.stop else None
+        # 处理 stop
+        stop_sequences = _encode_stop_sequences(request.stop, model_manager.tokenizer)
 
         # 流式输出
         if request.stream:
@@ -64,7 +86,7 @@ async def chat_completions(request: ChatCompletionRequest):
                     inference_service=inference_service,
                     request_data=request,
                     prompt=prompt,
-                    stop_tokens=stop_tokens,
+                    stop_sequences=stop_sequences,
                     model_name=model_manager.model_name,
                 )
             )
@@ -76,7 +98,7 @@ async def chat_completions(request: ChatCompletionRequest):
             temperature=request.temperature,
             top_p=request.top_p,
             top_k=request.top_k,
-            stop_tokens=stop_tokens,
+            stop_sequences=stop_sequences,
         )
 
         # 构建响应
@@ -108,7 +130,7 @@ async def _stream_chat_completion(
     inference_service,
     request_data: ChatCompletionRequest,
     prompt: str,
-    stop_tokens: list[int] | None,
+    stop_sequences: list[list[int]] | None,
     model_name: str,
 ):
     """流式 chat completion 生成器"""
@@ -137,7 +159,7 @@ async def _stream_chat_completion(
         temperature=request_data.temperature,
         top_p=request_data.top_p,
         top_k=request_data.top_k,
-        stop_tokens=stop_tokens,
+        stop_sequences=stop_sequences,
         request_id=request_id,
     ):
         if chunk["finish_reason"] is None:
@@ -179,6 +201,7 @@ async def _stream_completion(
     inference_service,
     request_data: CompletionRequest,
     prompt: str,
+    stop_sequences: list[list[int]] | None,
     model_name: str,
 ):
     """流式 completion 生成器"""
@@ -192,7 +215,7 @@ async def _stream_completion(
         temperature=request_data.temperature,
         top_p=request_data.top_p,
         top_k=request_data.top_k,
-        stop_tokens=None,
+        stop_sequences=stop_sequences,
         request_id=request_id,
     ):
         if chunk["finish_reason"] is None:
@@ -269,6 +292,9 @@ async def completions(request: CompletionRequest):
         # 处理单个或批量 prompt
         prompts = [request.prompt] if isinstance(request.prompt, str) else request.prompt
 
+        # 处理 stop
+        stop_sequences = _encode_stop_sequences(request.stop, model_manager.tokenizer)
+
         # 流式输出只支持单个 prompt
         if request.stream:
             if len(prompts) > 1:
@@ -281,6 +307,7 @@ async def completions(request: CompletionRequest):
                     inference_service=inference_service,
                     request_data=request,
                     prompt=prompts[0],
+                    stop_sequences=stop_sequences,
                     model_name=model_manager.model_name,
                 )
             )
@@ -293,6 +320,7 @@ async def completions(request: CompletionRequest):
                 temperature=request.temperature,
                 top_p=request.top_p,
                 top_k=request.top_k,
+                stop_sequences=stop_sequences,
             )
 
             # 构建响应
@@ -334,6 +362,7 @@ async def completions(request: CompletionRequest):
             temperature=request.temperature,
             top_p=request.top_p,
             top_k=request.top_k,
+            stop_sequences=stop_sequences,
         )
 
         text = result["generated_text"]

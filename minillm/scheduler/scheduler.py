@@ -302,7 +302,7 @@ class Scheduler:
             if request_id in model_runner_output.kv_caches:
                 sequence.past_key_values = model_runner_output.kv_caches[request_id]
 
-            # 检查停止条件
+            # 检查停止条件（命中 stop 序列时 stop_token_len 已在其中记录）
             if self._check_finished(request, sequence, token_id):
                 sequence.mark_finished(sequence.finish_reason)
                 request.status = RequestStatus.FINISHED
@@ -337,8 +337,10 @@ class Scheduler:
             sequence.finish_reason = "eos"
             return True
 
-        # 2. 检查是否遇到用户自定义的停止 token
-        if request.stop_tokens and token_id in request.stop_tokens:
+        # 2. 检查是否遇到用户自定义的停止序列（尾部 token 序列匹配）
+        stop_len = request.matched_stop_length(sequence.generated_token_ids)
+        if stop_len:
+            sequence.mark_stop_sequence(stop_len)
             sequence.finish_reason = "stop_token"
             return True
 

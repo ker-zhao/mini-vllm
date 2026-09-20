@@ -476,14 +476,14 @@ class TestAPIAdvanced:
         print("✓ 批量处理测试通过")
 
     def test_stop_tokens(self, http_test_client):
-        """测试 stop 参数"""
+        """测试 stop 参数（非流式）：命中后停止，且停止文本不出现在输出里"""
         response = http_test_client.post(
             "/v1/completions",
             json={
                 "model": "qwen",
                 "prompt": "Count: 1, 2, 3,",
                 "max_tokens": 50,
-                "temperature": 0.7,
+                "temperature": 0.0,
                 "stop": [","],
             },
         )
@@ -494,7 +494,118 @@ class TestAPIAdvanced:
         text = result["choices"][0]["text"]
         finish_reason = result["choices"][0]["finish_reason"]
 
+        assert finish_reason == "stop_token"
+        assert not text.endswith(",")
+        assert "," not in text
+
         print(f"✓ Stop tokens: '{text}' (reason: {finish_reason})")
+
+    def test_stop_tokens_stream_matches_non_stream(self, http_test_client):
+        """流式输出也必须剥离停止文本，且与非流式结果一致"""
+        payload = {
+            "model": "qwen",
+            "prompt": "Count: 1, 2, 3,",
+            "max_tokens": 50,
+            "temperature": 0.0,
+            "stop": [","],
+        }
+
+        non_stream = http_test_client.post("/v1/completions", json=payload).json()
+
+        response = http_test_client.post("/v1/completions", json={**payload, "stream": True})
+        assert response.status_code == 200
+
+        stream_text = ""
+        stream_reason = None
+        for line in response.content.decode("utf-8").strip().split("\n"):
+            if not line.startswith("data: "):
+                continue
+            data = line[6:]
+            if data == "[DONE]":
+                break
+            choice = json.loads(data)["choices"][0]
+            stream_text += choice["text"]
+            if choice["finish_reason"] is not None:
+                stream_reason = choice["finish_reason"]
+
+        assert stream_reason == "stop_token"
+        assert "," not in stream_text
+        assert stream_text == non_stream["choices"][0]["text"]
+
+        print(f"✓ 流式 stop 一致: '{stream_text}' (reason: {stream_reason})")
+
+    def test_multitoken_stop_sequence(self, http_test_client):
+        """多 token 的 stop 字符串必须整体匹配，不能命中其中一部分就截断"""
+        payload = {
+            "model": "qwen",
+            "prompt": "中国的首都是",
+            "max_tokens": 60,
+            "temperature": 0.0,
+        }
+
+        # 先无 stop 生成一次，从真实输出里取一个多字符子串作为停止字符串，
+        # 这样断言不依赖具体模型输出什么内容
+        full_text = http_test_client.post("/v1/completions", json=payload).json()["choices"][0][
+            "text"
+        ]
+        assert len(full_text) > 8, f"生成内容过短，无法构造停止字符串: {full_text!r}"
+
+        stop = full_text[2:6]
+        assert len(stop) >= 2
+
+        result = http_test_client.post("/v1/completions", json={**payload, "stop": [stop]}).json()
+        text = result["choices"][0]["text"]
+        finish_reason = result["choices"][0]["finish_reason"]
+
+        # 命中完整的 stop 序列才停止；停止文本本身不出现在输出里
+        assert finish_reason == "stop_token"
+        assert stop not in text
+        assert not text.endswith(stop)
+        # 停止之前的内容应与完整生成的前缀一致
+        assert full_text.startswith(text)
+
+        print(f"✓ 多 token stop: '{text}' (stop={stop!r}, reason={finish_reason})")
+
+    def test_stop_sequence_counted_in_usage(self, http_test_client):
+        """停止序列计入 completion_tokens —— 它们确实被模型生成了
+
+        与 vLLM 一致：token 序列不截断，只在文本输出里排除停止序列。
+        """
+        from minillm.server.dependencies import app_state
+
+        tokenizer = app_state.model_manager.tokenizer
+        payload = {
+            "model": "qwen",
+            "prompt": "中国的首都是",
+            "max_tokens": 60,
+            "temperature": 0.0,
+        }
+
+        full_text = http_test_client.post("/v1/completions", json=payload).json()["choices"][0][
+            "text"
+        ]
+        stop = full_text[2:6]
+
+        result = http_test_client.post("/v1/completions", json={**payload, "stop": [stop]}).json()
+        text = result["choices"][0]["text"]
+        completion_tokens = result["usage"]["completion_tokens"]
+
+        # 返回文本的 token 数
+        returned_tokens = len(tokenizer.encode(text, add_special_tokens=False))
+
+        # 计入了未返回的停止序列，因此计数严格大于返回文本的 token 数
+        assert completion_tokens > returned_tokens, (
+            f"completion_tokens={completion_tokens} 未包含停止序列 "
+            f"(返回文本仅 {returned_tokens} tokens)"
+        )
+        # 停止序列本身很短，超出部分不应过多
+        stop_tokens = len(tokenizer.encode(stop, add_special_tokens=False))
+        assert completion_tokens <= returned_tokens + stop_tokens + 1
+
+        print(
+            f"✓ 计数含停止序列: completion_tokens={completion_tokens} "
+            f"> 返回文本 {returned_tokens} tokens"
+        )
 
     def test_concurrent_requests(self, http_test_client):
         """测试并发请求"""

@@ -75,9 +75,7 @@ class Generator:
             print(f"Generated token {sequence.num_generated_tokens}: {next_token_id}")
 
         # 7. 检查停止条件
-        if next_token_id == self.eos_token_id or (
-            request.stop_tokens and next_token_id in request.stop_tokens
-        ):
+        if next_token_id == self.eos_token_id or self._check_stop_sequence(request, sequence):
             sequence.mark_finished("stop_token")
             return sequence
 
@@ -125,11 +123,20 @@ class Generator:
                 print(f"Generated token {sequence.num_generated_tokens}: {next_token_id}")
 
             # 15. 检查停止条件
-            if request.stop_tokens and next_token_id in request.stop_tokens:
+            if self._check_stop_sequence(request, sequence):
                 sequence.mark_finished("stop_token")
                 break
 
         return sequence
+
+    @staticmethod
+    def _check_stop_sequence(request: GenerationRequest, sequence: Sequence) -> bool:
+        """检查尾部是否命中停止序列；命中则记录并返回 True"""
+        stop_len = request.matched_stop_length(sequence.generated_token_ids)
+        if not stop_len:
+            return False
+        sequence.mark_stop_sequence(stop_len)
+        return True
 
     def generate_batch(
         self, requests: list[GenerationRequest], verbose: bool = False

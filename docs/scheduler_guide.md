@@ -65,7 +65,7 @@ request = GenerationRequest(
     prompt_token_ids=prompt_ids,
     max_tokens=50,
     temperature=0.7,
-    stop_tokens=[tokenizer.eos_token_id],
+    stop_sequences=[[tokenizer.eos_token_id]],
 )
 
 sequence = engine.generate(request)
@@ -438,7 +438,7 @@ class InferenceService:
             prompt_token_ids=prompt_ids,
             max_tokens=max_tokens,
             temperature=0.7,
-            stop_tokens=[self.tokenizer.eos_token_id],
+            stop_sequences=[[self.tokenizer.eos_token_id]],
         )
 
         sequence = self.engine.generate(request)

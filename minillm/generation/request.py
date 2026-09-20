@@ -29,7 +29,7 @@ class GenerationRequest:
         temperature: 采样温度 (0.0 = greedy)
         top_p: nucleus sampling 参数
         top_k: top-k sampling 参数
-        stop_tokens: 停止 token 列表
+        stop_sequences: 停止 token 序列列表
         request_id: 请求唯一标识
         status: 请求状态
         arrival_time: 请求到达时间（用于调度）
@@ -43,7 +43,7 @@ class GenerationRequest:
     temperature: float = 1.0
     top_p: float = 1.0
     top_k: int = -1
-    stop_tokens: list[int] | None = field(default=None)
+    stop_sequences: list[list[int]] | None = field(default=None)
     request_id: str = field(default_factory=lambda: str(uuid.uuid4()))
     status: RequestStatus = RequestStatus.WAITING
     arrival_time: float = field(default_factory=time.time)
@@ -67,3 +67,22 @@ class GenerationRequest:
     def is_prefill(self) -> bool:
         """是否处于 prefill 阶段（还未计算完 prompt）"""
         return self.num_computed_tokens < self.num_prompt_tokens
+
+    def matched_stop_length(self, generated_token_ids: list[int]) -> int:
+        """检查生成序列的尾部是否匹配某个停止序列
+
+        Args:
+            generated_token_ids: 已生成的 token（含刚生成的那个）
+
+        Returns:
+            匹配到的停止序列长度；0 表示未命中。多个序列同时命中时取最长的。
+        """
+        if not self.stop_sequences:
+            return 0
+
+        best = 0
+        for stop in self.stop_sequences:
+            n = len(stop)
+            if n > best and len(generated_token_ids) >= n and generated_token_ids[-n:] == stop:
+                best = n
+        return best

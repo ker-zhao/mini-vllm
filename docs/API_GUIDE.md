@@ -150,7 +150,14 @@ print(result["choices"][0]["message"]["content"])
 | `top_p` | float | 1.0 | Top-p 采样 (0-1.0) |
 | `top_k` | integer | -1 | Top-k 采样 (-1 表示禁用) |
 | `stream` | boolean | false | 是否流式输出 |
-| `stop` | string/array | null | 停止字符串 |
+| `stop` | string/array | null | 停止字符串（可传多个，全部生效）|
+
+**`stop` 语义说明**：
+
+- 停止字符串按完整 token 序列匹配（多 token 的字符串不会只匹配其中一部分）
+- 数组中同时命中多个时，取最长匹配
+- **命中的停止文本不会出现在输出里**（流式与非流式一致）
+- 流式为保证不泄漏停止文本，会最多延迟 `max_stop_len` 个 token
 
 ### Chat Completions 特有参数
 

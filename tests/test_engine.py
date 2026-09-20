@@ -87,7 +87,7 @@ def test_engine_generate_stream(engine):
 def test_engine_stream_early_stop(engine):
     """测试流式生成提前停止"""
     request = create_request(prompt_len=10, max_tokens=10)
-    request.stop_tokens = [500]  # 假设会生成这个 token
+    request.stop_sequences = [[500]]  # 假设会生成这个 token
 
     tokens = []
     for token_id, _logprob in engine.generate_stream(request):

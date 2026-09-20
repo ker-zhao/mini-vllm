@@ -36,6 +36,8 @@ class Sequence:
     logprobs: list[float] = field(default_factory=list)
     finished: bool = False
     finish_reason: str | None = None
+    # 尾部 N 个 token 属于命中的停止序列：计入生成统计，但不进入文本输出
+    stop_token_len: int = 0
     past_key_values: PastKeyValues | None = None
     num_computed_tokens: int = 0
     block_table: BlockTable | None = None
@@ -62,8 +64,20 @@ class Sequence:
 
     @property
     def num_generated_tokens(self) -> int:
-        """已生成的 token 数量"""
+        """已生成的 token 数量（含停止序列——它们确实被模型生成了）"""
         return len(self.generated_token_ids)
+
+    @property
+    def output_token_ids(self) -> list[int]:
+        """进入文本输出的 token（不含尾部的停止序列）"""
+        if self.stop_token_len:
+            return self.generated_token_ids[: -self.stop_token_len]
+        return self.generated_token_ids
+
+    @property
+    def num_output_tokens(self) -> int:
+        """进入文本输出的 token 数量（不含停止序列）"""
+        return len(self.output_token_ids)
 
     @property
     def num_total_tokens(self) -> int:
@@ -84,6 +98,18 @@ class Sequence:
         """标记序列完成"""
         self.finished = True
         self.finish_reason = reason
+
+    def mark_stop_sequence(self, n: int) -> None:
+        """记录尾部 n 个 token 是命中的停止序列
+
+        这些 token 是模型真实生成的，计入 num_generated_tokens（从而反映在
+        completion_tokens / 吞吐统计里），但不出现在返回给客户端的文本中。
+
+        Args:
+            n: 停止序列的长度，<=0 时不做任何事
+        """
+        if n > 0:
+            self.stop_token_len = n
 
     def get_len(self) -> int:
         """

@@ -105,7 +105,7 @@ output_ids = model.generate(
 
 ## 与 Generator.generate() 的区别
 
-- `Generator.generate()` (在 `generation/generator.py` 中): 已经有完整的 EOS 和 stop_tokens 检测
+- `Generator.generate()` (在 `generation/generator.py` 中): 已经有完整的 EOS 和 stop_sequences 检测
 - `model.generate()`: 简化版本，主要用于测试，现在也支持 EOS 检测
 - 生产环境推荐使用通过 `Engine` → `ModelRunner` → `Scheduler` 的完整流程
 
@@ -116,11 +116,19 @@ output_ids = model.generate(
 - ✅ `tests/test_qwen3_5_model.py` - 10/10 通过
 - ✅ `tests/test_qwen3_5_semantic_quality.py` - 使用 EOS token 检测
 
+## 停止序列（stop）支持
+
+`stop` 参数已完整实现，语义如下：
+
+- 请求层把每个停止字符串编码为一个 token 序列（`GenerationRequest.stop_sequences`）
+- 调度器按**尾部序列整体匹配**判定停止（`GenerationRequest.matched_stop_length`），
+  命中的 token 会被剥离，不出现在输出里
+- 流式路径通过回退缓冲保证停止文本不会提前发出（见 `InferenceService.generate_stream`）
+- `/v1/completions` 与 `/v1/chat/completions` 行为一致
+
 ## 未来扩展
 
 如果需要更复杂的停止条件，可以考虑：
-- 支持 `stop_tokens` 列表（多个停止 token）
-- 支持 `stop_strings`（停止字符串序列）
-- 支持自定义停止条件函数
+- 支持正则或自定义停止条件函数
 
 但对于当前的测试场景，单个 EOS token 检测已经足够。

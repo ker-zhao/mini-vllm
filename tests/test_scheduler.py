@@ -321,9 +321,9 @@ def test_finish_by_max_tokens(scheduler):
 
 
 def test_finish_by_stop_token(scheduler):
-    """测试遇到 stop token 完成"""
+    """测试遇到 stop 序列完成（命中的 token 会被剥离）"""
     request = create_request(prompt_len=5, max_tokens=10)
-    request.stop_tokens = [102]  # 设置停止 token
+    request.stop_sequences = [[102]]  # 设置停止序列
 
     scheduler.add_request(request)
 
@@ -347,7 +347,175 @@ def test_finish_by_stop_token(scheduler):
     sequence = finished[0]
     assert sequence.finished
     assert sequence.finish_reason == "stop_token"
-    assert sequence.generated_token_ids[-1] == 102
+    # stop token 被模型生成了：计入生成统计……
+    assert sequence.stop_token_len == 1
+    assert sequence.num_generated_tokens == 2
+    assert sequence.generated_token_ids == [100, 102]
+    # ……但不进入文本输出
+    assert sequence.output_token_ids == [100]
+    assert sequence.num_output_tokens == 1
+
+
+def test_finish_by_multitoken_stop_sequence(scheduler):
+    """多 token 的停止序列必须整体匹配，不能命中其中任意一个就停"""
+    request = create_request(prompt_len=5, max_tokens=10)
+    # 停止序列 "Human:" -> [33975, 25]
+    request.stop_sequences = [[33975, 25]]
+
+    scheduler.add_request(request)
+
+    # Prefill
+    output1 = scheduler.schedule()
+    scheduler.update_from_output(
+        output1,
+        ModelRunnerOutput(
+            sampled_token_ids={request.request_id: 100},
+            logprobs={request.request_id: -0.5},
+        ),
+    )
+
+    # Decode 1：只生成了序列的第一个 token，不应停止
+    output2 = scheduler.schedule()
+    finished = scheduler.update_from_output(
+        output2,
+        ModelRunnerOutput(
+            sampled_token_ids={request.request_id: 33975},
+            logprobs={request.request_id: -0.4},
+        ),
+    )
+    assert finished == []
+    assert scheduler.num_finished_requests() == 0
+
+    # Decode 2：补齐整个序列，此时才停止
+    output3 = scheduler.schedule()
+    finished = scheduler.update_from_output(
+        output3,
+        ModelRunnerOutput(
+            sampled_token_ids={request.request_id: 25},
+            logprobs={request.request_id: -0.3},
+        ),
+    )
+
+    assert len(finished) == 1
+    sequence = finished[0]
+    assert sequence.finish_reason == "stop_token"
+    # 整个停止序列计入生成统计，但整个从文本输出中排除
+    assert sequence.stop_token_len == 2
+    assert sequence.num_generated_tokens == 3
+    assert sequence.output_token_ids == [100]
+
+
+def test_stop_sequence_takes_longest_match(scheduler):
+    """多个停止序列同时命中时取最长匹配，避免短序列抢先截断"""
+    request = create_request(prompt_len=5, max_tokens=10)
+    # [7] 与 [7, 8] 都能匹配尾部，应取更长的 [7, 8]
+    request.stop_sequences = [[7], [7, 8]]
+
+    scheduler.add_request(request)
+
+    output1 = scheduler.schedule()
+    scheduler.update_from_output(
+        output1,
+        ModelRunnerOutput(
+            sampled_token_ids={request.request_id: 100},
+            logprobs={request.request_id: -0.5},
+        ),
+    )
+
+    # 尾部为 [..., 7]，此时最短匹配 [7] 已命中
+    output2 = scheduler.schedule()
+    scheduler.update_from_output(
+        output2,
+        ModelRunnerOutput(
+            sampled_token_ids={request.request_id: 7},
+            logprobs={request.request_id: -0.4},
+        ),
+    )
+
+    assert scheduler.num_finished_requests() == 1
+
+
+def test_stop_sequence_partial_match_does_not_stop(scheduler):
+    """尾部只是停止序列的一部分时不应停止"""
+    request = create_request(prompt_len=5, max_tokens=10)
+    request.stop_sequences = [[10, 20, 30]]
+
+    scheduler.add_request(request)
+
+    output1 = scheduler.schedule()
+    scheduler.update_from_output(
+        output1,
+        ModelRunnerOutput(
+            sampled_token_ids={request.request_id: 100},
+            logprobs={request.request_id: -0.5},
+        ),
+    )
+
+    # 连续生成 [10, 20]，是停止序列的前缀但不是完整匹配
+    for token in (10, 20):
+        output = scheduler.schedule()
+        finished = scheduler.update_from_output(
+            output,
+            ModelRunnerOutput(
+                sampled_token_ids={request.request_id: token},
+                logprobs={request.request_id: -0.4},
+            ),
+        )
+        assert finished == []
+
+    assert scheduler.num_finished_requests() == 0
+
+
+def test_stop_sequence_can_be_skipped_by_divergent_token(scheduler):
+    """前缀匹配后又生成别的 token，之后仍能正常命中停止序列"""
+    request = create_request(prompt_len=5, max_tokens=10)
+    request.stop_sequences = [[10, 20]]
+
+    scheduler.add_request(request)
+
+    output1 = scheduler.schedule()
+    scheduler.update_from_output(
+        output1,
+        ModelRunnerOutput(
+            sampled_token_ids={request.request_id: 100},
+            logprobs={request.request_id: -0.5},
+        ),
+    )
+
+    # 生成 10（前缀）后转向 99，不该停止
+    for token in (10, 99):
+        output = scheduler.schedule()
+        finished = scheduler.update_from_output(
+            output,
+            ModelRunnerOutput(
+                sampled_token_ids={request.request_id: token},
+                logprobs={request.request_id: -0.4},
+            ),
+        )
+        assert finished == []
+
+    # 再生成 10, 20 完整序列，此时停止，且只剥离最后两个
+    output = scheduler.schedule()
+    scheduler.update_from_output(
+        output,
+        ModelRunnerOutput(
+            sampled_token_ids={request.request_id: 10},
+            logprobs={request.request_id: -0.4},
+        ),
+    )
+    output = scheduler.schedule()
+    finished = scheduler.update_from_output(
+        output,
+        ModelRunnerOutput(
+            sampled_token_ids={request.request_id: 20},
+            logprobs={request.request_id: -0.3},
+        ),
+    )
+
+    assert len(finished) == 1
+    # 只有最后命中的 [10, 20] 被排除出文本输出，中间的 10 保留
+    assert finished[0].generated_token_ids == [100, 10, 99, 10, 20]
+    assert finished[0].output_token_ids == [100, 10, 99]
 
 
 def test_finish_by_eos_token():

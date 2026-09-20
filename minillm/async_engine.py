@@ -47,6 +47,26 @@ class PendingRequest:
     submitted_time: float = field(default_factory=time.time)
 
 
+@dataclass(frozen=True)
+class StreamEnd:
+    """流式请求的结束标记
+
+    作为结果的最后一项放入 result_queue，携带调度器判定的真实完成原因，
+    避免调用方只能拿到一个不带信息的终止信号。
+
+    Attributes:
+        finish_reason: 完成原因（eos/stop_token/max_tokens/length/aborted）
+        num_generated_tokens: 模型实际生成的 token 数（含停止序列）。
+            用于统计与 completion_tokens——停止序列确实被模型生成了。
+        num_output_tokens: 进入文本输出的 token 数（不含停止序列）。
+            调用方据此校正在途数据，丢弃属于停止序列的 token。
+    """
+
+    finish_reason: str | None = None
+    num_generated_tokens: int = 0
+    num_output_tokens: int = 0
+
+
 class AsyncEngine:
     """异步推理引擎
 
@@ -61,7 +81,11 @@ class AsyncEngine:
         sequence = future.result()
 
         # 流式
-        for token_id, logprob in async_engine.submit_stream_request(request):
+        for item in async_engine.submit_stream_request(request):
+            if isinstance(item, StreamEnd):
+                print("finish_reason:", item.finish_reason)
+                break
+            token_id, logprob = item
             print(token_id)
 
         async_engine.stop()
@@ -196,7 +220,7 @@ class AsyncEngine:
         self,
         request: GenerationRequest,
         timeout: float | None = None,
-    ) -> Iterator[tuple[int, float]]:
+    ) -> Iterator[tuple[int, float] | StreamEnd]:
         """提交流式请求
 
         Args:
@@ -204,7 +228,7 @@ class AsyncEngine:
             timeout: 放入队列的超时时间（秒），None 表示阻塞等待
 
         Yields:
-            (token_id, logprob) 元组
+            (token_id, logprob) 元组；最后一项是 StreamEnd，携带真实完成原因
 
         Raises:
             RuntimeError: 如果引擎未启动
@@ -231,7 +255,8 @@ class AsyncEngine:
         while True:
             item = result_queue.get()  # 阻塞等待
 
-            if item is None:  # 结束标记
+            if isinstance(item, StreamEnd):  # 结束标记
+                yield item
                 break
 
             if isinstance(item, Exception):  # 错误
@@ -427,9 +452,15 @@ class AsyncEngine:
         elapsed = time.time() - pending.submitted_time
 
         if pending.is_stream:
-            # 流式请求：发送结束标记
+            # 流式请求：发送带完成原因的结束标记
             try:
-                pending.result_queue.put(None)
+                pending.result_queue.put(
+                    StreamEnd(
+                        finish_reason=seq.finish_reason,
+                        num_generated_tokens=seq.num_generated_tokens,
+                        num_output_tokens=seq.num_output_tokens,
+                    )
+                )
                 logger.debug(f"Stream request {request_id} completed in {elapsed:.2f}s")
             except Exception as e:
                 logger.error(f"Error sending end marker for {request_id}: {e}")
@@ -451,7 +482,7 @@ class AsyncEngine:
             if pending.is_stream:
                 with contextlib.suppress(Exception):
                     pending.result_queue.put(error)
-                    pending.result_queue.put(None)
+                    pending.result_queue.put(StreamEnd())
             else:
                 with contextlib.suppress(Exception):
                     pending.result_future.set_exception(error)
@@ -470,7 +501,7 @@ class AsyncEngine:
             if pending.is_stream:
                 with contextlib.suppress(Exception):
                     pending.result_queue.put(error)
-                    pending.result_queue.put(None)
+                    pending.result_queue.put(StreamEnd())
             else:
                 with contextlib.suppress(Exception):
                     pending.result_future.set_exception(error)

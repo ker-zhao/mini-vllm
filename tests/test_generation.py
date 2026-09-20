@@ -234,7 +234,7 @@ def test_stop_token(generator, tokenizer):
         prompt_token_ids=prompt_ids,
         max_tokens=100,
         temperature=0.0,
-        stop_tokens=[tokenizer.eos_token_id],
+        stop_sequences=[[tokenizer.eos_token_id]],
     )
 
     sequence = generator.generate(request)

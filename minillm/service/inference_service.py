@@ -9,13 +9,41 @@ from collections.abc import Iterator
 import torch
 
 from minillm import Engine, SchedulerConfig
-from minillm.async_engine import AsyncEngine
+from minillm.async_engine import AsyncEngine, StreamEnd
 from minillm.generation.request import GenerationRequest
 from minillm.models.base_model import BaseModel
 from minillm.scheduler import SchedulingPolicy
 from minillm.tokenizer import TokenizerWrapper
 
 logger = logging.getLogger(__name__)
+
+
+def _stop_prefix_holdback(buffer: list[tuple[int, float]], stop_sequences: list[list[int]]) -> int:
+    """计算 buffer 尾部需要扣留、暂不发送的 token 数
+
+    尾部若是某个停止序列的前缀（含完整匹配），就不能立刻发给客户端——
+    它可能正是停止序列的开头，而流式一旦发出就收不回来了。
+    真正不是停止序列的 token 会在后续轮次里正常发出。
+
+    Args:
+        buffer: 待定的 (token_id, logprob) 列表
+        stop_sequences: 停止 token 序列列表
+
+    Returns:
+        需要扣留的 token 数；无停止序列或尾部不可能构成停止序列时为 0
+    """
+    if not stop_sequences or not buffer:
+        return 0
+
+    token_ids = [token_id for token_id, _ in buffer]
+    best = 0
+    for stop in stop_sequences:
+        # 从长到短找该停止序列的最长前缀匹配
+        for k in range(min(len(stop), len(token_ids)), best, -1):
+            if token_ids[-k:] == stop[:k]:
+                best = k
+                break
+    return best
 
 
 class InferenceService:
@@ -97,7 +125,7 @@ class InferenceService:
         temperature: float = 1.0,
         top_p: float = 1.0,
         top_k: int = -1,
-        stop_tokens: list[int] | None = None,
+        stop_sequences: list[list[int]] | None = None,
         request_id: str | None = None,
     ) -> dict:
         """
@@ -109,7 +137,7 @@ class InferenceService:
             temperature: 温度参数
             top_p: Top-p 采样
             top_k: Top-k 采样
-            stop_tokens: 停止 token 列表
+            stop_sequences: 停止 token 序列列表（命中后从输出中剥离）
             request_id: 请求 ID
 
         Returns:
@@ -135,7 +163,7 @@ class InferenceService:
                 temperature=temperature,
                 top_p=top_p,
                 top_k=top_k,
-                stop_tokens=stop_tokens,
+                stop_sequences=stop_sequences,
                 request_id=request_id,
             )
 
@@ -144,7 +172,8 @@ class InferenceService:
             sequence = future.result(timeout=60.0)
 
             # Decode
-            generated_text = self.tokenizer.decode(sequence.generated_token_ids)
+            # 用 output_token_ids：停止序列不出现在返回文本里
+            generated_text = self.tokenizer.decode(sequence.output_token_ids)
             elapsed = time.time() - start_time
 
             # 更新统计
@@ -182,7 +211,7 @@ class InferenceService:
         temperature: float = 1.0,
         top_p: float = 1.0,
         top_k: int = -1,
-        stop_tokens: list[int] | None = None,
+        stop_sequences: list[list[int]] | None = None,
         request_id: str | None = None,
     ) -> Iterator[dict]:
         """
@@ -194,7 +223,7 @@ class InferenceService:
             temperature: 温度参数
             top_p: Top-p 采样
             top_k: Top-k 采样
-            stop_tokens: 停止 token 列表
+            stop_sequences: 停止 token 序列列表（命中后从输出中剥离）
             request_id: 请求 ID
 
         Yields:
@@ -220,14 +249,17 @@ class InferenceService:
                 temperature=temperature,
                 top_p=top_p,
                 top_k=top_k,
-                stop_tokens=stop_tokens,
+                stop_sequences=stop_sequences,
                 request_id=request_id,
             )
 
             # 流式生成
-            token_count = 0
-            generated_token_ids = []  # 累积所有生成的 token（用于回退方案）
-            previous_text = ""  # 记录上一次成功解码的完整文本（用于回退方案）
+            stop_sequences = request.stop_sequences or []
+            # 待定 token：尾部可能构成停止序列，先扣留不发（发出去就收不回来了）
+            buffer: list[tuple[int, float]] = []
+            token_count = 0  # 已输出给客户端的 token 数
+            generated_token_ids: list[int] = []  # 已输出的 token（累积解码回退方案用）
+            previous_text = ""  # 已经输出给客户端的文本，用作累积解码的增量基准
 
             # 检查 tokenizer 是否支持 convert_ids_to_tokens (byte-level)
             has_byte_tokens = hasattr(self.tokenizer.tokenizer, "convert_ids_to_tokens")
@@ -237,52 +269,86 @@ class InferenceService:
             if has_byte_tokens:
                 decoder = codecs.getincrementaldecoder("utf-8")(errors="ignore")
 
-            # 提交到异步引擎并迭代结果
-            for token_id, logprob in self.async_engine.submit_stream_request(request):
+            def decode_token(token_id: int) -> str:
+                """增量解码单个 token，返回新增的文本"""
+                nonlocal previous_text
+
+                # 取出当前 token 的 byte 表示
+                # 注意：Qwen 等 tokenizer 只对普通 token 返回 bytes，
+                # 特殊 token（如 <|endoftext|>）返回 str，无法增量解码
+                byte_token = None
+                if has_byte_tokens and decoder is not None:
+                    try:
+                        tokens = self.tokenizer.tokenizer.convert_ids_to_tokens([token_id])
+                        if tokens and isinstance(tokens[0], bytes):
+                            byte_token = tokens[0]
+                    except Exception:
+                        byte_token = None
+
+                if byte_token is not None:
+                    # byte-level 增量解码，O(n) 复杂度，每次只处理新增的 token
+                    # final=False: 允许保留不完整的 UTF-8 序列供下次使用
+                    token_text = decoder.decode(byte_token, final=False)
+                    previous_text += token_text
+                    return token_text
+
+                # 特殊 token，或 tokenizer 返回 str 形式（如 Qwen3.5）：
+                # 回退到累积解码，避免流式输出丢失全部内容
+                current_text = self.tokenizer.decode(generated_token_ids)
+                if current_text.startswith(previous_text):
+                    token_text = current_text[len(previous_text) :]
+                else:
+                    # 两条解码路径结果不一致（罕见）：本轮不输出，
+                    # 避免把整段历史文本当作增量重复推送
+                    token_text = ""
+                previous_text = current_text
+                return token_text
+
+            def emit_token(token_id: int, logprob: float) -> dict | None:
+                """输出一个 token；解码为空（如 EOS）时不产生 chunk"""
+                nonlocal token_count
                 token_count += 1
                 generated_token_ids.append(token_id)
+                token_text = decode_token(token_id)
+                if not token_text:
+                    return None
+                return {
+                    "request_id": request_id,
+                    "token_id": token_id,
+                    "token_text": token_text,
+                    "logprob": logprob,
+                    "index": token_count - 1,
+                    "finish_reason": None,
+                }
 
-                token_text = ""
+            # 提交到异步引擎并迭代结果
+            finish_reason: str | None = None
+            num_generated_tokens = 0
+            for event in self.async_engine.submit_stream_request(request):
+                if isinstance(event, StreamEnd):
+                    # 结束标记：取调度器判定的真实完成原因（与非流式一致）
+                    finish_reason = event.finish_reason
+                    num_generated_tokens = event.num_generated_tokens
+                    # num_output_tokens 是进入文本的 token 数：
+                    # 只补发其中尚未输出的部分，其余（停止序列）只计数不输出
+                    leftover = max(0, event.num_output_tokens - token_count)
+                    for token_id, logprob in buffer[:leftover]:
+                        chunk = emit_token(token_id, logprob)
+                        if chunk is not None:
+                            yield chunk
+                    buffer.clear()
+                    break
 
-                if has_byte_tokens and decoder is not None:
-                    # 对于 byte-level tokenizer (如 Qwen)，使用增量解码器
-                    # 优化：O(n) 复杂度，每次只处理新增的 token
-                    try:
-                        # 1. 获取当前 token 的表示
-                        new_token_bytes = self.tokenizer.tokenizer.convert_ids_to_tokens([token_id])
+                buffer.append(event)
 
-                        # 2. 增量解码（decoder 内部维护未完成字节的缓冲区）
-                        if new_token_bytes and isinstance(new_token_bytes[0], bytes):
-                            # final=False: 允许保留不完整的 UTF-8 序列供下次使用
-                            token_text = decoder.decode(new_token_bytes[0], final=False)
-                        else:
-                            # 非 bytes（特殊 token，或 tokenizer 返回 str 形式如 Qwen3.5）：
-                            # 回退到累积解码，避免流式输出丢失全部内容
-                            current_text = self.tokenizer.decode(generated_token_ids)
-                            token_text = current_text[len(previous_text) :]
-                            previous_text = current_text
-
-                    except Exception:
-                        # 如果出错，回退到标准解码方式
-                        current_text = self.tokenizer.decode(generated_token_ids)
-                        token_text = current_text[len(previous_text) :]
-                        previous_text = current_text
-                else:
-                    # 普通 tokenizer，使用累积解码方式
-                    current_text = self.tokenizer.decode(generated_token_ids)
-                    token_text = current_text[len(previous_text) :]
-                    previous_text = current_text
-
-                # 优化：只 yield 非空的 token_text，减少网络流量
-                if token_text:
-                    yield {
-                        "request_id": request_id,
-                        "token_id": token_id,
-                        "token_text": token_text,
-                        "logprob": logprob,
-                        "index": token_count - 1,
-                        "finish_reason": None,
-                    }
+                # 只输出确定不属于停止序列的 token
+                ready = len(buffer) - _stop_prefix_holdback(buffer, stop_sequences)
+                while ready > 0:
+                    token_id, logprob = buffer.pop(0)
+                    ready -= 1
+                    chunk = emit_token(token_id, logprob)
+                    if chunk is not None:
+                        yield chunk
 
             # 处理 decoder 中可能残留的字节（最后的不完整序列）
             if has_byte_tokens and decoder is not None:
@@ -301,9 +367,12 @@ class InferenceService:
                     pass  # 忽略 final 解码错误
 
             # 最后一个 chunk，包含完成信息
+            # num_generated_tokens 含停止序列（它们确实被模型生成了，与非流式一致）；
+            # 流式异常终止时拿不到该值，回退到已输出的 token 数
             elapsed = time.time() - start_time
+            generated_tokens = num_generated_tokens or token_count
             self._total_requests += 1
-            self._total_tokens_generated += token_count
+            self._total_tokens_generated += generated_tokens
             self._total_time += elapsed
 
             yield {
@@ -312,17 +381,18 @@ class InferenceService:
                 "token_text": "",
                 "logprob": None,
                 "index": token_count,
-                "finish_reason": "length",  # 简化处理
+                "finish_reason": finish_reason or "length",
                 "stats": {
                     "num_prompt_tokens": len(prompt_ids),
-                    "num_generated_tokens": token_count,
+                    "num_generated_tokens": generated_tokens,
                     "elapsed_time": elapsed,
-                    "tokens_per_second": token_count / elapsed if elapsed > 0 else 0,
+                    "tokens_per_second": generated_tokens / elapsed if elapsed > 0 else 0,
                 },
             }
 
             logger.info(
-                f"Stream request {request_id} completed: {token_count} tokens in {elapsed:.2f}s"
+                f"Stream request {request_id} completed: "
+                f"{generated_tokens} tokens in {elapsed:.2f}s"
             )
 
         except Exception as e:
@@ -336,6 +406,7 @@ class InferenceService:
         temperature: float = 1.0,
         top_p: float = 0.95,
         top_k: int = -1,
+        stop_sequences: list[list[int]] | None = None,
     ) -> list[dict]:
         """
         批量生成
@@ -346,6 +417,7 @@ class InferenceService:
             temperature: 温度参数
             top_p: Top-p 采样
             top_k: Top-k 采样
+            stop_sequences: 停止 token 序列列表（命中后从输出中剥离）
 
         Returns:
             生成结果列表
@@ -368,6 +440,7 @@ class InferenceService:
                     temperature=temperature,
                     top_p=top_p,
                     top_k=top_k,
+                    stop_sequences=stop_sequences,
                     request_id=f"batch-{batch_id}-{i}",
                 )
                 future = self.async_engine.submit_request(request)
@@ -378,7 +451,7 @@ class InferenceService:
             total_tokens = 0
             for prompt, future in futures:
                 sequence = future.result(timeout=60.0)
-                generated_text = self.tokenizer.decode(sequence.generated_token_ids)
+                generated_text = self.tokenizer.decode(sequence.output_token_ids)
                 total_tokens += sequence.num_generated_tokens
 
                 results.append(
