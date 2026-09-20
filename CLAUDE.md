@@ -132,15 +132,20 @@ minillm serve \
    - `paged_attention_naive.py`：朴素 PyTorch 实现
    - `paged_attention_triton.py`、`triton_attention_helpers.py`：Triton 优化内核（prefill/decode）
    - `paged_attention_unified.py`、`triton_unified_attention.py`：统一注意力内核
-7. **generation/** - 采样策略（Greedy, Temperature, Top-K, Top-P）与 Sequence 状态管理
-8. **layers/** - 可复用模型层：RMSNorm、MLP、RotaryEmbedding、GDN 注意力（Qwen3.5 使用）
-9. **models/** - 模型架构实现
+7. **triton_ops/** - 模型无关的标准 Triton 算子（纯推理，仅前向）
+   - `rms_norm.py`、`rope.py`、`swiglu.py`：对应 `layers/` 中同名 torch 实现
+   - `switch.py`：`use_triton_ops()` 启用开关，由 `MINILLM_USE_TRITON_OPS` 控制
+   - 与 `attention/` 的分工：这里放通用算子，`attention/` 放 PagedAttention 专用内核
+8. **generation/** - 采样策略（Greedy, Temperature, Top-K, Top-P）与 Sequence 状态管理
+9. **layers/** - 可复用模型层：RMSNorm、MLP、RotaryEmbedding、GDN 注意力（Qwen3.5 使用）
+   - `RMSNorm`、`SwiGLU_MLP`、`RotaryEmbedding` 会按开关转发到 `triton_ops`，torch 实现保留作回退与对照
+10. **models/** - 模型架构实现
    - `qwen/`: Qwen 1/2 系列
-   - `qwen3_5/`: Qwen 3.5 系列（GDN 注意力 + 新的 RoPE 实现）
+   - `qwen3_5/`: Qwen 3.5 系列（GDN 注意力 + 新的 RoPE 实现，使用各自的 `Qwen3_5*` 层，不走 `triton_ops`）
    - 每个模型目录含 `model.py`、`decoder.py`、`attention.py`、`loader.py`
-10. **config/** - 模型配置（model_config.py、qwen3_5_config.py）
-11. **model_loader/** - 权重加载（base_loader.py、default_loader.py、weight_utils.py）
-12. **tokenizer/** - TokenizerWrapper（处理好 EOS token 默认值）
+11. **config/** - 模型配置（model_config.py、qwen3_5_config.py）
+12. **model_loader/** - 权重加载（base_loader.py、default_loader.py、weight_utils.py）
+13. **tokenizer/** - TokenizerWrapper（处理好 EOS token 默认值）
 
 ### 模型注册机制
 
@@ -180,6 +185,21 @@ class QWenLMHeadModel(nn.Module):
 - `DefaultModelLoader` 自动处理分片权重（model-*.safetensors）
 - 支持 SafeTensors 和 PyTorch 格式
 - 根据 config.json 的 `architectures` 字段从模型注册表选择模型类
+- 权重先在 CPU 上以 fp32 初始化加载，再整体 `model.to(device, dtype)` 转换
+  （若先转 dtype 再加载，`param.data.copy_()` 会在目标 dtype 下做转换）
+
+**Triton 算子开关**：
+- `MINILLM_USE_TRITON_OPS`：留空/`1`/`true` 启用（默认），`0`/`false` 禁用
+- 禁用或运行在 CPU 上时，`layers/` 自动回退到 torch 参考实现
+- 两条路径应保持数值等价，`tests/test_triton_ops_integration.py` 会逐 token 验证
+- 调试数值问题时，可用 `triton_ops.switch.set_triton_ops(False)` 一键回退定位
+
+**模型精度（dtype）**：
+- `load_model(dtype=None)` 时采用 config 的 `torch_dtype`（Qwen1/Qwen3.5 均为 float16）
+- KV cache 的 dtype 跟随模型实际 dtype（由 `Engine` 从参数读取后传给 `Scheduler`）
+- RoPE 的 `inv_freq` 与 cos/sin 表始终保持 fp32：它们是跨层共享的，
+  一旦被 `Module.to(dtype)` 降精度就不可逆（见 `RotaryEmbedding._apply`）
+- 采样前统一把 logits 升到 fp32：fp16 下对 15 万维做 softmax/cumsum/log 精度不足
 
 **服务器循环导入注意**：
 - `minillm/__init__.py` 不应导入 server 模块

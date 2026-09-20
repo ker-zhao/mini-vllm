@@ -181,6 +181,69 @@ def test_strided_q_and_k():
     torch.testing.assert_close(actual[:, 2 * hidden :], qkv[:, 2 * hidden :], rtol=0, atol=0)
 
 
+def test_4d_layout_matches_transposed_3d():
+    """
+    4 维 [batch, heads, seq, dim] 布局（传统 KV cache 路径）与把同一批数据
+    转成 [tokens, heads, dim] 后计算的结果必须一致。
+    """
+    num_batch, num_seq = 2, 10
+    cos, sin = make_cos_sin(32, HEAD_DIM)
+    position_ids = torch.arange(num_seq, device="cuda").expand(num_batch, -1)
+
+    # [batch, heads, seq, dim]
+    q4 = torch.randn(num_batch, NUM_HEADS, num_seq, HEAD_DIM, device="cuda")
+    k4 = torch.randn_like(q4)
+
+    # 同一批数据的 [batch*seq, heads, dim] 视图
+    q3 = q4.transpose(1, 2).reshape(num_batch * num_seq, NUM_HEADS, HEAD_DIM).clone()
+    k3 = k4.transpose(1, 2).reshape(num_batch * num_seq, NUM_HEADS, HEAD_DIM).clone()
+    pos3 = position_ids.reshape(-1)
+
+    expected_q, expected_k = apply_rope(q3, k3, cos, sin, pos3)
+
+    actual_q = q4.clone()
+    actual_k = k4.clone()
+    # expand 出来的 position_ids 在 batch 维 stride 为 0，kernel 必须支持
+    apply_rope(actual_q, actual_k, cos, sin, position_ids)
+
+    assert_close(
+        actual_q.transpose(1, 2).reshape(num_batch * num_seq, NUM_HEADS, HEAD_DIM),
+        expected_q,
+        "4 维布局的 q",
+    )
+    assert_close(
+        actual_k.transpose(1, 2).reshape(num_batch * num_seq, NUM_HEADS, HEAD_DIM),
+        expected_k,
+        "4 维布局的 k",
+    )
+
+
+def test_4d_layout_batch_isolation():
+    """不同 batch 必须按各自的 position_ids 取值，不能串"""
+    num_batch, num_seq = 3, 4
+    cos, sin = make_cos_sin(64, HEAD_DIM)
+    # 每个 batch 用不同的位置
+    position_ids = torch.tensor([[0, 1, 2, 3], [10, 11, 12, 13], [40, 41, 42, 43]], device="cuda")
+
+    q = torch.randn(num_batch, NUM_HEADS, num_seq, HEAD_DIM, device="cuda")
+    k = torch.randn_like(q)
+
+    actual_q, _ = apply_rope(q.clone(), k.clone(), cos, sin, position_ids)
+    expected_q, _ = layers_reference(
+        q.transpose(1, 2).reshape(num_batch * num_seq, NUM_HEADS, HEAD_DIM),
+        k.transpose(1, 2).reshape(num_batch * num_seq, NUM_HEADS, HEAD_DIM),
+        cos,
+        sin,
+        position_ids.reshape(-1),
+    )
+
+    assert_close(
+        actual_q.transpose(1, 2).reshape(num_batch * num_seq, NUM_HEADS, HEAD_DIM),
+        expected_q,
+        "跨 batch 位置串扰",
+    )
+
+
 def test_in_place_modification():
     """apply_rope 原地修改并返回同一批张量"""
     cos, sin = make_cos_sin(16, HEAD_DIM)

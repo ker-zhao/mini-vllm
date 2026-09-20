@@ -4,6 +4,8 @@ import torch.nn as nn
 from minillm.attention import paged_attention
 from minillm.config.model_config import ModelConfig
 from minillm.layers.rotary_embedding import RotaryEmbedding, apply_rotary_pos_emb
+from minillm.triton_ops import apply_rope
+from minillm.triton_ops.switch import use_triton_ops
 
 
 class QwenAttention(nn.Module):
@@ -35,6 +37,37 @@ class QwenAttention(nn.Module):
             max_position_embeddings=config.max_position_embeddings,
             base=config.rope_theta,
         )
+
+    def _apply_rope(
+        self, q: torch.Tensor, k: torch.Tensor, position_ids: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """
+        施加 RoPE
+
+        Args:
+            q: [batch, heads, seq, dim] 或 [num_tokens, heads, dim]
+            k: 同 q
+            position_ids: [batch, seq] 或 [num_tokens]
+
+        Returns:
+            (q, k)：Triton 路径下为原地修改后的同一批张量
+        """
+        if use_triton_ops():
+            return apply_rope(
+                q, k, self.rotary_emb.cos_cached, self.rotary_emb.sin_cached, position_ids
+            )
+
+        # torch 回退：非 4 维布局需先转成 apply_rotary_pos_emb 期望的
+        # [batch, heads, seq, dim]（仅是 view，不产生拷贝）
+        if q.ndim == 4:
+            cos, sin = self.rotary_emb(q, position_ids)
+            return apply_rotary_pos_emb(q, k, cos, sin, unsqueeze_dim=1)
+
+        q_4d = q.unsqueeze(0).transpose(1, 2)
+        k_4d = k.unsqueeze(0).transpose(1, 2)
+        cos, sin = self.rotary_emb(q, position_ids.unsqueeze(0))
+        q_4d, k_4d = apply_rotary_pos_emb(q_4d, k_4d, cos, sin, unsqueeze_dim=1)
+        return q_4d.transpose(1, 2).squeeze(0), k_4d.transpose(1, 2).squeeze(0)
 
     def forward(
         self,
@@ -122,11 +155,8 @@ class QwenAttention(nn.Module):
         )
         position_ids = position_ids.unsqueeze(0).expand(batch_size, -1)
 
-        # 获取 cos 和 sin
-        cos, sin = self.rotary_emb(v, position_ids)
-
         # 应用 RoPE
-        q, k = apply_rotary_pos_emb(q, k, cos, sin, unsqueeze_dim=1)
+        q, k = self._apply_rope(q, k, position_ids)
 
         # 5. 如果有 past_key_value，拼接
         if past_key_value is not None:
@@ -182,40 +212,17 @@ class QwenAttention(nn.Module):
         v = v.view(num_tokens, self.num_heads, self.head_dim)
 
         # 4. 应用 RoPE
-        # 使用 cu_seqlens 和 context_lens 来计算每个 token 的绝对位置
+        # 每个 token 的绝对位置 = 所属序列的 context_len + 该 token 在序列内的偏移。
+        # 用 repeat_interleave 一次性展开，避免逐 batch、逐 token 的 Python 循环。
+        seq_lens = (cu_seqlens[1:] - cu_seqlens[:-1]).long()
+        token_seq_starts = torch.repeat_interleave(cu_seqlens[:-1].long(), seq_lens)
+        token_context_lens = torch.repeat_interleave(context_lens.long(), seq_lens)
 
-        batch_size = context_lens.shape[0]
-
-        # 为每个 token 计算其 position_id
-        position_ids_list: list[int] = []
-        for i in range(batch_size):
-            context_len = int(context_lens[i].item())
-            seq_start = int(cu_seqlens[i].item())
-            seq_end = int(cu_seqlens[i + 1].item())
-            seq_len = seq_end - seq_start
-
-            # 该序列的 tokens 位置从 context_len 开始
-            for j in range(seq_len):
-                position_ids_list.append(context_len + j)
-
-        position_ids = torch.tensor(
-            position_ids_list, dtype=torch.long, device=hidden_states.device
+        position_ids = token_context_lens + (
+            torch.arange(num_tokens, device=hidden_states.device) - token_seq_starts
         )
 
-        # 获取 cos 和 sin
-        cos, sin = self.rotary_emb(v, position_ids.unsqueeze(0))
-
-        # 应用 RoPE - 需要调整形状
-        # q, k 当前是 [num_tokens, num_heads, head_dim]
-        # apply_rotary_pos_emb 期望 [batch, num_heads, seq_len, head_dim]
-        q_4d = q.unsqueeze(0).transpose(1, 2)  # [1, num_heads, num_tokens, head_dim]
-        k_4d = k.unsqueeze(0).transpose(1, 2)  # [1, num_heads, num_tokens, head_dim]
-
-        q_4d, k_4d = apply_rotary_pos_emb(q_4d, k_4d, cos, sin, unsqueeze_dim=1)
-
-        # 转回 [num_tokens, num_heads, head_dim]
-        query_states = q_4d.transpose(1, 2).squeeze(0)
-        key_states = k_4d.transpose(1, 2).squeeze(0)
+        query_states, key_states = self._apply_rope(q, k, position_ids)
         value_states = v  # [num_tokens, num_heads, head_dim]
 
         # 使用 Paged Attention 计算

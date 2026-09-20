@@ -1,12 +1,53 @@
 import torch
 import torch.nn as nn
 
+# cos/sin 表的共享缓存。
+#
+# 每个注意力层都会构造一个 RotaryEmbedding，但它们的参数完全相同，表可共用。
+# 若每个实例各存一份，24 层 × (8192 × 128 × 4B × 2) ≈ 200MB —— 因此放在
+# 模块级缓存里按参数共享，而不是注册成 buffer（也顺带避开 Module.to(dtype)
+# 把表降精度的问题）。
+#
+# key: (dim, max_position_embeddings, base, device)
+_TABLE_CACHE: dict[tuple, tuple[torch.Tensor, torch.Tensor]] = {}
+
+
+def _build_cos_sin_table(
+    dim: int, max_position_embeddings: int, base: float, device: torch.device
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """
+    构造 [max_position_embeddings, dim] 的 fp32 cos/sin 表
+
+    后一半与前一半取值相同（``cat((freqs, freqs))``），这是为了配合
+    rotate_half 的广播方式。
+    """
+    inv_freq = 1.0 / (base ** (torch.arange(0, dim, 2, dtype=torch.float32, device=device) / dim))
+    positions = torch.arange(max_position_embeddings, dtype=torch.float32, device=device)
+    freqs = torch.outer(positions, inv_freq)  # [max_pos, dim // 2]
+    emb = torch.cat((freqs, freqs), dim=-1)  # [max_pos, dim]
+    return emb.cos(), emb.sin()
+
+
+def get_cos_sin_table(
+    dim: int, max_position_embeddings: int, base: float, device: torch.device
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """取出（必要时构造）共享的 fp32 cos/sin 表"""
+    key = (dim, max_position_embeddings, base, str(device))
+    table = _TABLE_CACHE.get(key)
+    if table is None:
+        table = _build_cos_sin_table(dim, max_position_embeddings, base, device)
+        _TABLE_CACHE[key] = table
+    return table
+
 
 class RotaryEmbedding(nn.Module):
     """
     标准 RoPE (Rotary Position Embedding)，适用于 Qwen1, Llama 等
 
     实现基础的旋转位置编码，不包含 partial rotary 和 MRoPE
+
+    cos/sin 以预计算表的形式提供（见 :func:`get_cos_sin_table`），
+    可直接交给 ``minillm.triton_ops.apply_rope`` 按位置索引。
     """
 
     def __init__(
@@ -36,43 +77,42 @@ class RotaryEmbedding(nn.Module):
         self.register_buffer("inv_freq", inv_freq, persistent=False)
 
     def _apply(self, fn, recurse=True):
-        # inv_freq 必须始终保持 fp32：Module.to(dtype) 会连同非持久 buffer 一起降精度，
-        # 而 cos/sin 由 inv_freq 在 forward 中算出，一旦降精度就不可逆。
+        # inv_freq 必须始终保持 fp32：Module.to(dtype) 会连同非持久 buffer 一起降精度。
+        # cos/sin 表是 fp32 的（缓存在模块级，不随本模块移动 dtype）。
         super()._apply(fn, recurse)
         self.inv_freq = self.inv_freq.float()
         return self
+
+    @property
+    def cos_cached(self) -> torch.Tensor:
+        """fp32 cos 表 [max_position_embeddings, dim]，供 Triton kernel 使用"""
+        return get_cos_sin_table(
+            self.dim, self.max_position_embeddings, self.base, self.inv_freq.device
+        )[0]
+
+    @property
+    def sin_cached(self) -> torch.Tensor:
+        """fp32 sin 表 [max_position_embeddings, dim]，供 Triton kernel 使用"""
+        return get_cos_sin_table(
+            self.dim, self.max_position_embeddings, self.base, self.inv_freq.device
+        )[1]
 
     @torch.no_grad()
     def forward(
         self, x: torch.Tensor, position_ids: torch.Tensor
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """
-        生成旋转位置编码的 cos 和 sin
+        按 position_ids 取出旋转位置编码的 cos 和 sin
 
         Args:
             x: 输入张量，用于确定 dtype 和 device
             position_ids: 位置 ID [batch, seq_len]
 
         Returns:
-            (cos, sin): 余弦和正弦编码 [batch, seq_len, dim]
+            (cos, sin): 余弦和正弦编码 [batch, seq_len, dim]，dtype 与 x 一致
         """
-        # inv_freq: [dim // 2]
-        inv_freq_expanded = (
-            self.inv_freq[None, :, None].float().expand(position_ids.shape[0], -1, 1)
-        )
-        position_ids_expanded = position_ids[:, None, :].float()
-
-        # 计算频率：[batch, dim // 2, seq_len]
-        device_type = x.device.type
-        device_type = (
-            device_type if isinstance(device_type, str) and device_type != "mps" else "cpu"
-        )
-        with torch.autocast(device_type=device_type, enabled=False):
-            freqs = (inv_freq_expanded.float() @ position_ids_expanded.float()).transpose(1, 2)
-            emb = torch.cat((freqs, freqs), dim=-1)
-            cos = emb.cos()
-            sin = emb.sin()
-
+        cos = self.cos_cached[position_ids]
+        sin = self.sin_cached[position_ids]
         return cos.to(dtype=x.dtype), sin.to(dtype=x.dtype)
 
 

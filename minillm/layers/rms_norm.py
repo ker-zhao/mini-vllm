@@ -1,6 +1,9 @@
 import torch
 import torch.nn as nn
 
+from minillm.triton_ops import rms_norm as _triton_rms_norm
+from minillm.triton_ops.switch import use_triton_ops
+
 
 class RMSNorm(nn.Module):
     """
@@ -8,6 +11,9 @@ class RMSNorm(nn.Module):
 
     适用于 Qwen1, Llama 等模型
     weight 初始化为 1
+
+    默认走 Triton 实现；置 MINILLM_USE_TRITON_OPS=0 或在 CPU 上运行时，
+    自动回退到下面的 torch 参考实现。
     """
 
     def __init__(self, dim: int, eps: float = 1e-6):
@@ -16,7 +22,7 @@ class RMSNorm(nn.Module):
         self.weight = nn.Parameter(torch.ones(dim))
 
     def _norm(self, x):
-        """计算 RMS 归一化"""
+        """计算 RMS 归一化（torch 参考实现）"""
         return x * torch.rsqrt(x.pow(2).mean(-1, keepdim=True) + self.eps)
 
     def forward(self, x):
@@ -27,6 +33,9 @@ class RMSNorm(nn.Module):
         Returns:
             output: 与输入相同形状的归一化结果
         """
+        if use_triton_ops():
+            return _triton_rms_norm(x, self.weight, self.eps)
+
         output = self._norm(x.float())
         return output.type_as(x) * self.weight
 

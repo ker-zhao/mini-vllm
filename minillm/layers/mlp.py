@@ -2,6 +2,9 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from minillm.triton_ops import swiglu as _triton_swiglu
+from minillm.triton_ops.switch import use_triton_ops
+
 # 激活函数映射
 ACT2FN = {
     "silu": F.silu,
@@ -50,6 +53,9 @@ class SwiGLU_MLP(nn.Module):
             )
         self.act_fn = ACT2FN[hidden_act]
 
+        # Triton 的融合 kernel 只实现了 SiLU 分支，其余激活必须走 torch
+        self._has_fused_activation = hidden_act == "silu"
+
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """
         Args:
@@ -58,10 +64,14 @@ class SwiGLU_MLP(nn.Module):
         Returns:
             output: [batch, seq_len, hidden_size]
         """
-        # SwiGLU: act(gate) * up
-        gate_output = self.act_fn(self.gate_proj(x))
+        gate_output = self.gate_proj(x)
         up_output = self.up_proj(x)
-        intermediate = gate_output * up_output
+
+        # SwiGLU: act(gate) * up
+        if self._has_fused_activation and use_triton_ops():
+            intermediate = _triton_swiglu(gate_output, up_output)
+        else:
+            intermediate = self.act_fn(gate_output) * up_output
 
         # 下投影
         return self.down_proj(intermediate)
