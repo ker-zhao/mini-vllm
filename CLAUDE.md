@@ -76,6 +76,7 @@ pre-commit run --all-files
 - **在每次 git commit 之前，务必先运行 `pre-commit run --all-files`**
 - pre-commit 会自动检查和格式化代码，避免提交失败后重复操作
 - 如果 pre-commit 修改了文件，需要重新 `git add` 后再提交
+- **pre-commit 格式化代码后无需全量运行所有测试**（太慢了），只需运行少量快速测试验证即可
 
 ### 启动服务
 
