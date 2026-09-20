@@ -219,6 +219,11 @@ class QWenLMHeadModel(nn.Module):
 - Qwen-1.8B (Qwen 一代架构)
 - Qwen3.5 系列（GDN 注意力 + 新的 RoPE 和注意力实现）
 
+## 参考资料
+
+**vLLM 源码**：本地已克隆 vLLM，位于 `/home/ker/code/vllm`。
+需要参考时，直接读取本地代码，无需联网搜索或下载。
+
 ## 注意事项
 
 - PagedAttention 的 block_size 必须在 prefill 和 decode 阶段保持一致
