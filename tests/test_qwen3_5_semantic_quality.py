@@ -323,8 +323,9 @@ def test_generation_length(qwen35_model, tokenizer):
     target_lengths = [5, 10, 20]
 
     for target_len in target_lengths:
+        # 贪心解码：本测试断言 actual_len > 0，采样会有约 1.5% 概率立即 EOS 而误报
         generated_text, token_ids = generate_text(
-            qwen35_model, tokenizer, prompt, max_new_tokens=target_len, temperature=0.7
+            qwen35_model, tokenizer, prompt, max_new_tokens=target_len, temperature=0.0
         )
 
         actual_len = len(token_ids)
@@ -344,8 +345,9 @@ def test_coherence_longer_generation(qwen35_model, tokenizer):
     """测试较长生成的连贯性"""
     prompt = "Artificial intelligence is"
 
+    # 贪心解码：内容校验要求非空，采样会有约 1.5% 概率立即 EOS 而误报
     generated_text, token_ids = generate_text(
-        qwen35_model, tokenizer, prompt, max_new_tokens=50, temperature=0.7
+        qwen35_model, tokenizer, prompt, max_new_tokens=50, temperature=0.0
     )
 
     print(f"\nPrompt: {prompt}")
@@ -385,8 +387,11 @@ def test_multilingual_generation(qwen35_model, tokenizer):
         print(f"语言: {lang}")
         print(f"Prompt: {prompt}")
 
+        # 用贪心解码：本测试验证的是「能否生成有意义的多语言文本」这一能力，
+        # 采样会引入无关方差——该模型每次生成约有 1.5% 概率首个 token 即 EOS，
+        # 解码后为空串（实测 fp32 1.535% / fp16 1.588%，与精度无关）。
         generated_text, token_ids = generate_text(
-            qwen35_model, tokenizer, prompt, max_new_tokens=15, temperature=0.7
+            qwen35_model, tokenizer, prompt, max_new_tokens=15, temperature=0.0
         )
 
         print(f"Generated: {generated_text}")

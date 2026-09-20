@@ -210,10 +210,20 @@ def test_batch_independence(qwen35_model):
             logits_separate.append(logits_i)
 
     # 检查批次处理和单独处理的结果是否一致
+    # 本测试验证的是结构性不变式（批次间无污染），而非数值精确性，
+    # 因此容差随 dtype 精度缩放：实测相对误差 fp32 ~2e-6、fp16 ~2e-3。
+    # 若存在真实的跨批次污染，相对误差会是 ~1（logits 自身量级），仍能被捕获。
+    logits_scale = logits_batch.abs().max().item()
+    rtol = 1e-4 if logits_batch.dtype == torch.float32 else 5e-2
+    tol = rtol * logits_scale
+
     max_diffs = []
     for i in range(batch_size):
         max_diff = torch.abs(logits_batch[i] - logits_separate[i][0]).max().item()
         max_diffs.append(max_diff)
-        assert max_diff < 1e-4, f"Batch {i} differs by {max_diff}"
+        assert max_diff < tol, (
+            f"Batch {i} differs by {max_diff} "
+            f"(dtype={logits_batch.dtype}, logits_scale={logits_scale:.2f}, tol={tol:.2e})"
+        )
 
     print(f"\n批次独立性测试通过 (最大差异: {max(max_diffs):.2e})")

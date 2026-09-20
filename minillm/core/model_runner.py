@@ -384,7 +384,9 @@ class ModelRunner:
 
         for logits, request_id in zip(logits_list, request_ids, strict=False):
             # 获取最后一个 token 的 logits
-            next_token_logits = logits[0, -1, :]  # [vocab_size]
+            # 统一升到 fp32：fp16 下对 15 万维做 softmax / cumsum / log 精度不足，
+            # 且 log(极小概率) 会下溢为 -inf
+            next_token_logits = logits[0, -1, :].float()  # [vocab_size]
 
             # 获取该序列对应的请求参数
             sequence = running_sequences[request_id]

@@ -18,7 +18,65 @@ import torch.nn as nn
 from minillm.core.model_runner_output import ModelRunnerOutput
 from minillm.models import get_model_class, list_supported_architectures, register_model
 from minillm.scheduler.scheduler_output import ScheduledRequest, SchedulerOutput
+from minillm.utils.dtype_utils import resolve_dtype
 from minillm.utils.path_utils import resolve_model_path, validate_model_directory
+
+# ============================================================
+# dtype 工具测试
+# ============================================================
+
+
+class TestResolveDtype:
+    """测试 dtype_utils.resolve_dtype"""
+
+    def test_explicit_dtype_wins(self):
+        """显式传入的 dtype 优先于 config"""
+
+        class Config:
+            torch_dtype = "float16"
+
+        assert resolve_dtype(torch.float32, fallback_from=Config()) is torch.float32
+
+    def test_fallback_to_config_string(self):
+        """未显式指定时回退到 config 的 torch_dtype 字符串"""
+
+        class Config:
+            torch_dtype = "bfloat16"
+
+        assert resolve_dtype(None, fallback_from=Config()) is torch.bfloat16
+
+    def test_config_dtype_object_accepted(self):
+        """config.torch_dtype 已是 torch.dtype 时直接使用"""
+
+        class Config:
+            torch_dtype = torch.float64
+
+        assert resolve_dtype(None, fallback_from=Config()) is torch.float64
+
+    def test_invalid_string_uses_default(self):
+        """无法识别的字符串回退到默认值"""
+
+        class Config:
+            torch_dtype = "not_a_dtype"
+
+        assert resolve_dtype(None, fallback_from=Config()) is torch.float16
+
+    def test_missing_attribute_uses_default(self):
+        """config 没有 torch_dtype 属性时回退到默认值"""
+
+        class Config:
+            pass
+
+        assert resolve_dtype(None, fallback_from=Config()) is torch.float16
+
+    def test_no_fallback_uses_default(self):
+        """完全没有回退来源时使用默认值"""
+        assert resolve_dtype(None) is torch.float16
+
+    def test_custom_default_respected(self):
+        """默认值可覆盖"""
+        assert resolve_dtype(None, default=torch.float32) is torch.float32
+
 
 # ============================================================
 # 路径工具测试

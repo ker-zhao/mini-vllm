@@ -12,6 +12,7 @@ from minillm.generation.sequence import Sequence
 from minillm.scheduler.policy import SchedulingPolicy
 from minillm.scheduler.scheduler_config import SchedulerConfig
 from minillm.scheduler.scheduler_output import ScheduledRequest, SchedulerOutput
+from minillm.utils.dtype_utils import resolve_dtype
 
 
 class Scheduler:
@@ -26,7 +27,7 @@ class Scheduler:
     - 支持 Paged Attention 的 BlockManager 集成
     """
 
-    def __init__(self, config: SchedulerConfig, model_config=None):
+    def __init__(self, config: SchedulerConfig, model_config=None, model_dtype=None):
         self.config = config
 
         # 请求队列：waiting -> running -> finished
@@ -46,13 +47,17 @@ class Scheduler:
             # 计算 head_dim
             head_dim = model_config.hidden_size // model_config.num_attention_heads
 
+            # KV cache 的 dtype 必须与模型权重一致，否则 PagedAttention 写入时
+            # 会发生隐式降精度（或 dtype 不匹配报错）
+            kv_dtype = resolve_dtype(model_dtype, fallback_from=model_config)
+
             self.block_manager = BlockManager(
                 block_size=config.block_size,
                 num_blocks=config.num_gpu_blocks,
                 num_layers=model_config.num_hidden_layers,
                 num_kv_heads=model_config.num_key_value_heads,
                 head_dim=head_dim,
-                dtype=torch.float16,  # TODO: 从 model_config 获取
+                dtype=kv_dtype,
                 device="cuda" if torch.cuda.is_available() else "cpu",
             )
 

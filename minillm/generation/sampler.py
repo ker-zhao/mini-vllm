@@ -18,7 +18,7 @@ class Sampler:
         Returns:
             token_id
         """
-        return int(logits.argmax().item())
+        return int(logits.float().argmax().item())
 
     @staticmethod
     def temperature_sample(logits: torch.Tensor, temperature: float = 1.0) -> int:
@@ -35,8 +35,8 @@ class Sampler:
         if temperature == 0.0:
             return Sampler.greedy_sample(logits)
 
-        # 应用温度
-        logits = logits / temperature
+        # 应用温度（升到 fp32 再做 softmax，避免 fp16 下精度不足）
+        logits = logits.float() / temperature
         probs = torch.nn.functional.softmax(logits, dim=-1)
 
         # 采样
@@ -55,7 +55,8 @@ class Sampler:
         Returns:
             token_id
         """
-        # 获取 top-k
+        # 获取 top-k（升到 fp32，后续 softmax 需要足够精度）
+        logits = logits.float()
         top_k_logits, top_k_indices = torch.topk(logits, k)
 
         # temperature=0 时使用贪婪采样
@@ -87,8 +88,8 @@ class Sampler:
         if temperature == 0.0:
             return Sampler.greedy_sample(logits)
 
-        # 应用温度
-        logits = logits / temperature
+        # 应用温度（升到 fp32：排序 + cumsum 在 fp16 下误差会累积）
+        logits = logits.float() / temperature
         probs = torch.nn.functional.softmax(logits, dim=-1)
 
         # 排序

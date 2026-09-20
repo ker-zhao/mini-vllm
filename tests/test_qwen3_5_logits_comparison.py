@@ -9,6 +9,27 @@ import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
 
+def logits_tolerances(model, ref_logits) -> tuple[float, float]:
+    """
+    按模型 dtype 返回 (max 容差, mean 容差)，并以参考 logits 的尺度归一。
+
+    HF 参考实现固定以 fp32 加载，因此两边 dtype 不必相同；容差取决于
+    miniLLM 侧的精度，实测相对误差（Qwen3.5-0.8B）：
+
+        fp32: max ~2e-6, mean ~2e-7
+        fp16: max ~3e-3, mean ~2e-4
+
+    fp16 那一档是精度下界——即便 HF 参考同样以 fp16 计算，差距也是这个量级
+    （fp16 的固有精度），与参考侧 dtype 无关。用相对尺度而非绝对值，是为了
+    在 prompt 长度变化时不会卡在边界上。
+    token 级的正确性由各测试中的 argmax / next-token 断言保证。
+    """
+    scale = max(ref_logits.abs().max().item(), 1.0)
+    if next(model.parameters()).dtype == torch.float32:
+        return 1e-4 * scale, 1e-5 * scale
+    return 2e-2 * scale, 2e-3 * scale
+
+
 @pytest.fixture(scope="module")
 def tokenizer(qwen35_model_path):
     """加载 tokenizer（从本地路径）"""
@@ -75,9 +96,10 @@ def test_logits_match_simple_text(hf_model, mini_model, tokenizer):
     print(f"最大差异: {max_diff:.6e}")
     print(f"平均差异: {mean_diff:.6e}")
 
-    # 验证差异在可接受范围内
-    assert max_diff < 1e-3, f"Max difference too large: {max_diff:.6e}"
-    assert mean_diff < 1e-4, f"Mean difference too large: {mean_diff:.6e}"
+    # 验证差异在可接受范围内（容差随 dtype 精度缩放）
+    max_tol, mean_tol = logits_tolerances(mini_model, hf_logits)
+    assert max_diff < max_tol, f"Max difference too large: {max_diff:.6e} (tol {max_tol:.1e})"
+    assert mean_diff < mean_tol, f"Mean difference too large: {mean_diff:.6e} (tol {mean_tol:.1e})"
 
 
 @pytest.mark.slow
@@ -120,7 +142,8 @@ def test_logits_match_various_prompts(hf_model, mini_model, tokenizer, text):
     print(f"\n文本: {text}")
     print(f"最大差异: {max_diff:.6e}, 平均差异: {mean_diff:.6e}")
 
-    assert max_diff < 1e-3, f"Max diff too large: {max_diff:.6e}"
+    max_tol, _ = logits_tolerances(mini_model, hf_logits)
+    assert max_diff < max_tol, f"Max diff too large: {max_diff:.6e} (tol {max_tol:.1e})"
 
 
 @pytest.mark.slow
@@ -197,14 +220,15 @@ def test_logits_precision_levels(hf_model, mini_model, tokenizer):
     print(f"  最大相对差异: {max_rel_diff:.6e}")
     print(f"  平均相对差异: {mean_rel_diff:.6e}")
 
-    # 多级精度检查
-    assert max_diff < 1e-3, "Failed 1e-3 precision"
-    assert mean_diff < 1e-4, "Failed 1e-4 average precision"
+    # 多级精度检查（容差随 dtype 精度缩放）
+    max_tol, mean_tol = logits_tolerances(mini_model, hf_logits)
+    assert max_diff < max_tol, f"Failed max precision: {max_diff:.6e} (tol {max_tol:.1e})"
+    assert mean_diff < mean_tol, f"Failed mean precision: {mean_diff:.6e} (tol {mean_tol:.1e})"
 
-    if max_diff < 1e-4:
-        print("  ✅ 达到 1e-4 精度（优秀）")
-    elif max_diff < 1e-3:
-        print("  ✅ 达到 1e-3 精度（良好）")
+    if max_diff < max_tol / 10:
+        print("  ✅ 远优于阈值（优秀）")
+    elif max_diff < max_tol:
+        print("  ✅ 在阈值内（良好）")
 
 
 @pytest.mark.slow
@@ -260,7 +284,10 @@ def test_batch_consistency(hf_model, mini_model, tokenizer):
         print(f"  有效长度: {seq_len}")
         print(f"  最大差异: {max_diff:.6e}")
 
-        assert max_diff < 1e-3, f"Batch item {i} diff too large: {max_diff:.6e}"
+        max_tol, _ = logits_tolerances(mini_model, hf_logits)
+        assert (
+            max_diff < max_tol
+        ), f"Batch item {i} diff too large: {max_diff:.6e} (tol {max_tol:.1e})"
 
 
 @pytest.mark.slow
@@ -292,7 +319,10 @@ def test_long_sequence(hf_model, mini_model, tokenizer):
     print(f"最大差异: {max_diff:.6e}")
     print(f"平均差异: {mean_diff:.6e}")
 
-    assert max_diff < 1e-3, f"Long sequence max diff too large: {max_diff:.6e}"
+    max_tol, _ = logits_tolerances(mini_model, hf_logits)
+    assert (
+        max_diff < max_tol
+    ), f"Long sequence max diff too large: {max_diff:.6e} (tol {max_tol:.1e})"
 
 
 if __name__ == "__main__":

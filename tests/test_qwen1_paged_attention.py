@@ -25,6 +25,31 @@ pytestmark = pytest.mark.skipif(
 )
 
 
+def assert_logits_equivalent(logits_a, logits_b, context: str = ""):
+    """
+    断言传统 KV cache 路径与 Paged Attention 路径的 logits 等价。
+
+    两条路径的累加顺序不同（torch matmul vs Triton kernel），实测相对差异
+    （max_diff 除以 logits 尺度）在 fp32 下约 1.0e-3 ~ 2.7e-3、fp16 下约
+    1.8e-3 ~ 3.5e-3，与 dtype 基本无关。因此这里用**相对于 logits 尺度**的
+    容差，而非固定绝对值——固定 atol 会在 logits 量级变化时误报。
+
+    token 级的一致性由调用方紧随其后的 argmax 断言保证，那是更强、且不受
+    浮点精度影响的检查。
+    """
+    assert (
+        logits_a.shape == logits_b.shape
+    ), f"{context}shape mismatch: {logits_a.shape} vs {logits_b.shape}"
+    max_diff = (logits_a - logits_b).abs().max().item()
+    scale = logits_a.abs().max().item()
+    tol = 2e-2 * scale
+    assert max_diff < tol, (
+        f"{context}logits mismatch: max_diff={max_diff:.3e}, tol={tol:.3e} "
+        f"(logits_scale={scale:.2f})"
+    )
+    return max_diff
+
+
 # ============================================================================
 # 端到端模型级别测试
 # ============================================================================
@@ -154,14 +179,9 @@ class TestQwenPagedAttentionEquivalence:
         # 检查形状
         assert logits_traditional.shape == logits_paged.shape
 
-        # 检查数值（允许小的浮点误差）
-        max_diff = (logits_traditional - logits_paged).abs().max().item()
+        # 检查数值（两条路径的累加顺序不同，容差相对于 logits 尺度）
+        max_diff = assert_logits_equivalent(logits_traditional, logits_paged)
         print(f"Max logits difference: {max_diff:.6f}")
-
-        # 使用相对宽松的容差，因为 float32 和不同的计算路径会有精度差异
-        assert torch.allclose(
-            logits_traditional, logits_paged, atol=5e-2, rtol=5e-2
-        ), f"Logits mismatch! Max diff: {max_diff}"
 
         # 检查生成的 token ID 是否一致
         next_token_traditional = logits_traditional[:, -1, :].argmax(dim=-1)
@@ -253,12 +273,8 @@ class TestQwenPagedAttentionEquivalence:
 
         assert logits_traditional.shape == logits_paged.shape
 
-        max_diff = (logits_traditional - logits_paged).abs().max().item()
+        max_diff = assert_logits_equivalent(logits_traditional, logits_paged, context="decode ")
         print(f"Max logits difference (decode): {max_diff:.6f}")
-
-        assert torch.allclose(
-            logits_traditional, logits_paged, atol=5e-2, rtol=5e-2
-        ), f"Decode logits mismatch! Max diff: {max_diff}"
 
         # 检查生成的 token ID
         next_token_traditional = logits_traditional[:, -1, :].argmax(dim=-1)
@@ -436,11 +452,9 @@ class TestQwenPagedAttentionEquivalence:
 
             # 验证
             logits_paged = logits_paged.reshape(batch_size, seq_len, vocab_size)
-            max_diff = (logits_traditional - logits_paged).abs().max().item()
-
-            assert torch.allclose(
-                logits_traditional, logits_paged, atol=5e-2, rtol=5e-2
-            ), f"Mismatch at seq_len={seq_len}, max_diff={max_diff}"
+            max_diff = assert_logits_equivalent(
+                logits_traditional, logits_paged, context=f"seq_len={seq_len} "
+            )
 
             # 检查 token
             next_token_traditional = logits_traditional[:, -1, :].argmax(dim=-1)

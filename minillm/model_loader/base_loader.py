@@ -5,6 +5,7 @@ import torch.nn as nn
 
 from ..config.model_config import ModelConfig
 from ..models import get_config_class, get_model_class
+from ..utils.dtype_utils import resolve_dtype
 from ..utils.logger import init_logger
 from ..utils.path_utils import resolve_model_path, validate_model_directory
 from .exceptions import ModelNotFoundError
@@ -86,16 +87,17 @@ class BaseModelLoader(ABC):
             )
 
         # 4. 初始化模型结构（CPU上，权重随机）
-        model = self._initialize_model(model_config, dtype)
+        model = self._initialize_model(model_config)
         logger.info("Initialized model structure")
 
         # 5. 加载权重（子类实现）
         self.load_weights(model, model_config)
         logger.info("Loaded weights")
 
-        # 6. 移动到目标设备
-        model = model.to(device)
-        logger.info(f"Moved model to {device}")
+        # 6. 转换为目标 dtype 并移动到目标设备
+        resolved_dtype = self._resolve_dtype(model_config, dtype)
+        model = model.to(device=device, dtype=resolved_dtype)
+        logger.info(f"Moved model to {device} (dtype={resolved_dtype})")
 
         # 7. 设置为评估模式
         model.eval()
@@ -103,7 +105,7 @@ class BaseModelLoader(ABC):
         logger.info("Model loading complete")
         return model
 
-    def _initialize_model(self, model_config, dtype: torch.dtype | None = None) -> nn.Module:
+    def _initialize_model(self, model_config) -> nn.Module:
         """初始化模型结构"""
         # 获取架构名称（支持不同的配置类）
         if hasattr(model_config, "architecture"):
@@ -122,14 +124,23 @@ class BaseModelLoader(ABC):
         # 获取模型类
         model_class = get_model_class(architecture)
 
-        # 设置数据类型
-        if dtype is None:
-            dtype_str = getattr(model_config, "torch_dtype", "float16")
-            dtype = getattr(torch, dtype_str, torch.float16)
-
-        # 实例化模型
+        # 实例化模型（始终以 fp32 初始化，权重加载完成后再整体转换）
         with torch.device("cpu"):
             return model_class(model_config)
+
+    @staticmethod
+    def _resolve_dtype(model_config, dtype: torch.dtype | None) -> torch.dtype:
+        """
+        解析目标 dtype：显式指定优先，否则回退到 config 的 torch_dtype
+
+        Args:
+            model_config: 模型配置
+            dtype: 显式指定的 dtype；None 时回退到 config 的 torch_dtype
+
+        Returns:
+            最终使用的 dtype
+        """
+        return resolve_dtype(dtype, fallback_from=model_config)
 
     @abstractmethod
     def load_weights(self, model: nn.Module, model_config: ModelConfig) -> None:

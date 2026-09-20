@@ -35,6 +35,13 @@ class RotaryEmbedding(nn.Module):
         )
         self.register_buffer("inv_freq", inv_freq, persistent=False)
 
+    def _apply(self, fn, recurse=True):
+        # inv_freq 必须始终保持 fp32：Module.to(dtype) 会连同非持久 buffer 一起降精度，
+        # 而 cos/sin 由 inv_freq 在 forward 中算出，一旦降精度就不可逆。
+        super()._apply(fn, recurse)
+        self.inv_freq = self.inv_freq.float()
+        return self
+
     @torch.no_grad()
     def forward(
         self, x: torch.Tensor, position_ids: torch.Tensor
@@ -163,6 +170,12 @@ class Qwen3_5TextRotaryEmbedding(nn.Module):
 
         # MRoPE section（用于多模态，文本模型中主要使用第一个维度）
         self.mrope_section = [11, 11, 10]  # [T, H, W] 分段
+
+    def _apply(self, fn, recurse=True):
+        # 同 RotaryEmbedding：inv_freq 必须保持 fp32
+        super()._apply(fn, recurse)
+        self.inv_freq = self.inv_freq.float()
+        return self
 
     @torch.no_grad()
     def forward(

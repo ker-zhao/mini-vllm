@@ -4,6 +4,8 @@ import dataclasses
 import logging
 from collections.abc import Iterator
 
+import torch
+
 from minillm.core import ModelRunner
 from minillm.generation.request import GenerationRequest
 from minillm.generation.sequence import Sequence
@@ -57,7 +59,12 @@ class Engine:
             )
             scheduler_config = dataclasses.replace(scheduler_config, enable_paged_attention=False)
 
-        self.scheduler = Scheduler(scheduler_config, model_config=model_config)
+        # KV cache 的 dtype 必须跟随模型实际 dtype（而非 config 中的声明值，
+        # 因为 load_model 可能被显式指定为其他 dtype）
+        model_dtype = next(model.parameters(), torch.empty(0)).dtype
+        self.scheduler = Scheduler(
+            scheduler_config, model_config=model_config, model_dtype=model_dtype
+        )
         self.model_runner = ModelRunner(
             model, device=device, block_manager=self.scheduler.get_block_manager()
         )
