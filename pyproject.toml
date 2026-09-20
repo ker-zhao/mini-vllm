@@ -76,6 +76,7 @@ ignore = [
 "__main__.py" = ["N999"]          # ignore module naming for __main__ entry points
 "tests/*" = ["S101"]              # assert statements in tests
 "minillm/attention/triton_*.py" = ["N802", "N803"]  # Triton kernels use uppercase for constexpr params
+"minillm/triton_ops/*.py" = ["N803"]  # 同上：Triton constexpr 参数用大写
 
 [tool.ruff.format]
 quote-style = "double"
