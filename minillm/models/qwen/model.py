@@ -4,6 +4,7 @@ import torch
 import torch.nn as nn
 
 from minillm.config.model_config import ModelConfig
+from minillm.distributed.tp_layers import ParallelLMHead, VocabParallelEmbedding
 from minillm.layers.attention_utils import make_causal_mask
 from minillm.layers.rms_norm import RMSNorm
 from minillm.models.base_model import BaseModel, PastKeyValues
@@ -24,8 +25,10 @@ class QWenLMHeadModel(BaseModel):
         super().__init__()
         self.config = config
 
-        # Qwen 使用 wte 作为 embedding 的名字
-        self.wte = nn.Embedding(config.vocab_size, config.hidden_size)
+        # Qwen 使用 wte 作为 embedding 的名字。
+        # 张量并行下按词表维切分：token id 落在别的 rank 范围时由该层内部
+        # mask 掉再 all-reduce，因此调用方无需关心。
+        self.wte = VocabParallelEmbedding(config.vocab_size, config.hidden_size)
 
         # Transformer 层
         self.layers = nn.ModuleList(
@@ -35,8 +38,9 @@ class QWenLMHeadModel(BaseModel):
         # Final norm
         self.ln_f = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
 
-        # Qwen 的 lm_head
-        self.lm_head = nn.Linear(config.hidden_size, config.vocab_size, bias=False)
+        # Qwen 的 lm_head。按词表维切分，输出 logits 是本 rank 的分片，
+        # 需要由 ModelRunner 在采样前 all-gather 回全量。
+        self.lm_head = ParallelLMHead(config.hidden_size, config.vocab_size)
 
     def forward(
         self,
@@ -61,7 +65,9 @@ class QWenLMHeadModel(BaseModel):
             cu_seqlens: [batch_size + 1] (paged attention, cumulative sequence lengths)
 
         Returns:
-            logits: [batch_size, seq_length, vocab_size] 或 [num_tokens, vocab_size]
+            logits: [batch_size, seq_length, vocab_size] 或 [num_tokens, vocab_size]；
+                张量并行下最后一维是本 rank 的分片（vocab_size / tp_size），
+                由 ModelRunner 负责 all-gather
             new_past_key_values: 更新后的 KV Cache (如果 use_cache=True)
         """
         device = input_ids.device

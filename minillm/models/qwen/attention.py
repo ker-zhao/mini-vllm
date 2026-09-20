@@ -3,6 +3,8 @@ import torch.nn as nn
 
 from minillm.attention import paged_attention
 from minillm.config.model_config import ModelConfig
+from minillm.distributed.switch import tp_size
+from minillm.distributed.tp_layers import QKVParallelLinear, RowParallelLinear
 from minillm.layers.rotary_embedding import RotaryEmbedding, apply_rotary_pos_emb
 from minillm.triton_ops import apply_rope
 from minillm.triton_ops.switch import use_triton_ops
@@ -16,6 +18,13 @@ class QwenAttention(nn.Module):
     1. 使用标准 MHA（不是 GQA）
     2. 使用 c_attn（合并的 QKV 投影）
     3. 应用 RoPE 位置编码
+
+    张量并行：
+    - Q/K/V 按 **head** 切分（rank r 持有第 [r*H/tp, (r+1)*H/tp) 个 head），
+      每个 head 的 head_dim 保持完整，因此 RoPE 表无需改动
+    - c_proj 按输入维切分，all-reduce 在层内完成
+    - 只要各 rank 的 Q head 与 KV head 都是连续同序划分，
+      PagedAttention 的 kernel 能从张量形状自行推出 head 数，无需额外映射
     """
 
     def __init__(self, config: ModelConfig, layer_idx: int):
@@ -23,13 +32,21 @@ class QwenAttention(nn.Module):
         self.config = config
         self.layer_idx = layer_idx
         self.hidden_size = config.hidden_size
-        self.num_heads = config.num_attention_heads
-        self.head_dim = self.hidden_size // self.num_heads
+        # 本地 head 数：head_dim 不切分，切的是 head 的数量
+        self.num_heads = config.num_attention_heads // tp_size()
+        self.head_dim = self.hidden_size // config.num_attention_heads
+        self.hidden_size_per_partition = self.num_heads * self.head_dim
         self.scaling = self.head_dim**-0.5
 
-        # Qwen 的注意力层使用 c_attn（合并的 QKV）
-        self.c_attn = nn.Linear(config.hidden_size, config.hidden_size * 3, bias=True)
-        self.c_proj = nn.Linear(config.hidden_size, config.hidden_size, bias=False)
+        # Qwen 的注意力层使用 c_attn（合并的 QKV）。Q/K/V 三段分别按 head 切分，
+        # 不能做整体连续切片；c_proj 的 all-reduce 在层内完成。
+        self.c_attn = QKVParallelLinear(
+            config.hidden_size,
+            q_features=config.hidden_size,
+            kv_features=config.hidden_size,
+            bias=True,
+        )
+        self.c_proj = RowParallelLinear(config.hidden_size, config.hidden_size, bias=False)
 
         # RoPE
         self.rotary_emb = RotaryEmbedding(
@@ -90,8 +107,10 @@ class QwenAttention(nn.Module):
             block_tables: [batch_size, max_num_blocks] (paged attention)
             context_lens: [batch_size] (paged attention)
             cu_seqlens: [batch_size + 1] (paged attention, cumulative sequence lengths)
-            key_cache: [num_blocks, block_size, num_heads, head_dim] (paged attention)
-            value_cache: [num_blocks, block_size, num_heads, head_dim] (paged attention)
+            key_cache: [num_blocks, block_size, num_kv_heads, head_dim] (paged attention)
+            value_cache: [num_blocks, block_size, num_kv_heads, head_dim] (paged attention)
+                Qwen 是 MHA，num_kv_heads == num_heads；张量并行下两者都是
+                **本 rank 的** head 数
 
         Returns:
             (output, new_past_key_value):
@@ -127,10 +146,10 @@ class QwenAttention(nn.Module):
         batch_size, seq_length, _ = hidden_states.shape
 
         # 1. 获取 QKV (合并的)
-        qkv = self.c_attn(hidden_states)  # [batch, seq, 3*hidden_size]
+        qkv = self.c_attn(hidden_states)  # [batch, seq, 3*hidden_size_per_partition]
 
-        # 2. 拆分为 Q, K, V
-        q, k, v = qkv.split(self.hidden_size, dim=-1)
+        # 2. 拆分为 Q, K, V（按本 rank 的宽度切）
+        q, k, v = qkv.split(self.hidden_size_per_partition, dim=-1)
 
         # 3. Reshape 为 multi-head 格式
         q = q.view(batch_size, seq_length, self.num_heads, self.head_dim)
@@ -179,9 +198,9 @@ class QwenAttention(nn.Module):
 
         # 11. Reshape 回来
         output = output.transpose(1, 2).contiguous()
-        output = output.view(batch_size, seq_length, self.hidden_size)
+        output = output.view(batch_size, seq_length, self.hidden_size_per_partition)
 
-        # 12. 通过 c_proj
+        # 12. 通过 c_proj（行并行，层内已 all-reduce 回完整 hidden_size）
         output = self.c_proj(output)
 
         return output, new_past_key_value
@@ -199,12 +218,12 @@ class QwenAttention(nn.Module):
         num_tokens = hidden_states.shape[0]
 
         # 1. 获取 QKV (合并的)
-        qkv = self.c_attn(hidden_states)  # [num_tokens, 3*hidden_size]
+        qkv = self.c_attn(hidden_states)  # [num_tokens, 3*hidden_size_per_partition]
 
-        # 2. 拆分为 Q, K, V
-        q, k, v = qkv.split(self.hidden_size, dim=-1)
+        # 2. 拆分为 Q, K, V（按本 rank 的宽度切）
+        q, k, v = qkv.split(self.hidden_size_per_partition, dim=-1)
 
-        # 3. Reshape 为 multi-head 格式
+        # 3. Reshape 为 multi-head 格式（本 rank 只持有部分 head）
         q = q.view(num_tokens, self.num_heads, self.head_dim)
         k = k.view(num_tokens, self.num_heads, self.head_dim)
         v = v.view(num_tokens, self.num_heads, self.head_dim)
@@ -240,10 +259,10 @@ class QwenAttention(nn.Module):
             num_kv_groups=1,  # Qwen 使用标准 MHA，不是 GQA
         )  # [num_tokens, num_heads, head_dim]
 
-        # 重塑为 [num_tokens, hidden_size]
-        attn_output = attn_output.reshape(num_tokens, self.hidden_size)
+        # 重塑为 [num_tokens, hidden_size_per_partition]
+        attn_output = attn_output.reshape(num_tokens, self.hidden_size_per_partition)
 
-        # 通过 c_proj
+        # 通过 c_proj（行并行，层内已 all-reduce 回完整 hidden_size）
         output = self.c_proj(attn_output)
 
         return output, None  # Paged Attention 不返回传统 KV cache

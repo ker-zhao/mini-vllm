@@ -9,17 +9,46 @@
 - 线程安全：多个线程可以并发提交请求
 - 真正的 Continuous Batching：统一的生成循环处理所有请求
 - 支持流式和非流式生成
+
+张量并行下的控制流
+------------------
+每个 rank 各跑一份 Scheduler，靠"收到的输入序列完全相同"保证调度决策一致。
+driver（rank 0）每轮迭代把本轮的指令广播给其它 rank，这是**唯一的同步点**，
+必须满足三个约束，否则会挂死在集合通信上：
+
+1. :meth:`_command_tick` 是循环体的第一条语句，且 ``try/except`` 只包
+   :meth:`_step`——这样即使某一步抛异常，下一轮的 tick 也一定会执行；
+2. HTTP 线程**永不触碰 Scheduler、永不调用集合通信**，所有状态变更都通过
+   指令队列（含 abort）交给 worker 线程；
+3. :meth:`stop` 投递 ``ShutdownCommand``，由 worker 在广播之后统一退出循环，
+   保证所有 rank 在同一轮离开，不会出现"一边退出、一边等 broadcast"。
+
+已知限制：若异常发生在**非 driver** 的 :meth:`_step` 中，driver 仍会停在
+下一次 broadcast 上，只能靠 ``init_process_group`` 的超时兜底。
 """
 
 import contextlib
 import logging
+import threading
 import time
 from collections.abc import Iterator
 from concurrent.futures import Future
 from dataclasses import dataclass, field
-from queue import Empty, Queue
+from queue import Empty, Full, Queue
 from threading import Event, Thread
+from typing import Any
 
+import torch
+
+from minillm.distributed.comm import broadcast_object, register_collective_thread
+from minillm.distributed.commands import (
+    AbortRequestCommand,
+    AddRequestCommand,
+    Command,
+    ShutdownCommand,
+    command_from_payload,
+)
+from minillm.distributed.switch import get_tp_context, is_driver, use_tp
 from minillm.engine import Engine
 from minillm.generation.request import GenerationRequest
 from minillm.generation.sequence import Sequence
@@ -66,6 +95,19 @@ class PendingRequest:
         if self.result_future is None:
             raise RuntimeError("result_future is not initialized (not a non-stream request)")
         self.result_future.set_exception(error)
+
+
+@dataclass(frozen=True)
+class TickResult:
+    """一轮迭代开始时同步得到的结果
+
+    Attributes:
+        shutdown: 是否收到退出指令
+        should_step: 本轮是否执行一次生成
+    """
+
+    shutdown: bool
+    should_step: bool
 
 
 @dataclass(frozen=True)
@@ -127,9 +169,13 @@ class AsyncEngine:
         """
         self.engine = engine
         self.tokenizer = tokenizer
+        self._device = engine.device
+        self._tp = use_tp()
 
-        # 线程安全的请求队列
-        self._request_queue: Queue[PendingRequest] = Queue(maxsize=request_queue_size)
+        # 线程安全的指令队列。
+        # 装两类东西：HTTP 线程提交的 PendingRequest，以及 abort/shutdown 指令。
+        # 所有状态变更都经由它进入 worker 线程，HTTP 线程不直接改 Scheduler。
+        self._request_queue: Queue[PendingRequest | Command] = Queue(maxsize=request_queue_size)
 
         # 正在处理的请求 {request_id: PendingRequest}
         self._pending_requests: dict[str, PendingRequest] = {}
@@ -162,20 +208,23 @@ class AsyncEngine:
     def stop(self, timeout: float = 10.0) -> None:
         """停止后台工作线程
 
+        通过投递 ``ShutdownCommand`` 而非直接置事件来停机：worker 会在
+        下一轮 tick 里把它广播给所有 rank，保证各 rank 在同一轮退出循环。
+        直接置事件会让本 rank 立刻跳出循环，而其它 rank 还停在集合通信上。
+
         Args:
             timeout: 等待线程退出的超时时间（秒）
         """
         if not self._running:
             logger.warning("AsyncEngine not running")
+            self._cleanup_pending_requests()
             return
 
         logger.info("Stopping AsyncEngine...")
 
-        # 发出停止信号
-        self._shutdown_event.set()
-        self._running = False
+        self._enqueue_command(ShutdownCommand())
 
-        # 等待线程退出
+        # 等待线程退出（线程在广播出 Shutdown 之后才会真正结束）
         if self._background_thread is not None:
             self._background_thread.join(timeout=timeout)
             if self._background_thread.is_alive():
@@ -183,10 +232,37 @@ class AsyncEngine:
             else:
                 logger.info("Background thread exited")
 
-        # 清理未完成的请求
+        self._running = False
         self._cleanup_pending_requests()
 
         logger.info("AsyncEngine stopped")
+
+    def wait_for_shutdown(self) -> None:
+        """阻塞直到 worker 线程退出。
+
+        供非 driver rank 使用：它们不提供 HTTP 服务，只需要留在 worker 线程里
+        参与集合通信，直到 driver 广播出 Shutdown。
+        """
+        if not self._running:
+            return
+        self._shutdown_event.wait()
+
+    def abort_request(self, request_id: str) -> None:
+        """中止一个请求。
+
+        走指令队列而不是直接调用 ``scheduler.abort_request``：HTTP 线程若在
+        worker 正做集合通信时修改调度状态，会让各 rank 立刻分叉。
+        """
+        self._enqueue_command(AbortRequestCommand(request_id))
+
+    def _enqueue_command(self, command: Command, timeout: float = 5.0) -> bool:
+        """把指令投递到队列；队列满时等待，超时则记日志并放弃。"""
+        try:
+            self._request_queue.put(command, timeout=timeout)
+            return True
+        except Full:
+            logger.error("指令队列已满，投递 %s 失败（worker 可能已卡住）", type(command).__name__)
+            return False
 
     def submit_request(
         self,
@@ -289,75 +365,199 @@ class AsyncEngine:
         """后台工作线程的主循环
 
         核心逻辑：
-        1. 从队列取出新请求（非阻塞）
+        1. 每轮迭代先做一次指令同步（张量并行下是唯一的同步点）
         2. 如果有待处理的请求，执行一步生成
         3. 处理完成的请求
         """
         logger.info("Background loop started")
 
         try:
+            # 登记本线程为唯一允许发起集合通信的线程：模型前向必须只由这里驱动，
+            # 否则其它 rank 会失去 lockstep（见 comm.register_collective_thread）
+            if self._tp:
+                register_collective_thread(threading.get_ident())
+
+            # torch.cuda.set_device 只作用于调用线程，而模型前向就跑在本线程里，
+            # 所以必须在这里再设一次（主线程那次对这里无效）
+            if self._tp:
+                ctx = get_tp_context()
+                if ctx is not None and ctx.device.startswith("cuda"):
+                    torch.cuda.set_device(ctx.device)
+
             iteration = 0
-            while not self._shutdown_event.is_set():
+            while True:
                 iteration += 1
 
-                # 1. 处理新请求
-                self._process_new_requests()
+                # 绝对不能跳过：try 只包 _step，保证即使 _step 抛异常，
+                # 下一轮的 tick 仍然会执行（否则其它 rank 会卡在 broadcast 上）
+                tick = self._command_tick()
 
-                # 2. 如果有待处理的请求，执行一步生成
-                if self._has_pending_requests():
-                    if iteration % 100 == 1:  # 每100次循环记录一次
-                        logger.debug(
-                            f"Background loop iteration {iteration}: "
-                            f"pending_requests={len(self._pending_requests)}"
-                        )
-                    try:
-                        self._step()
-                    except Exception as e:
-                        logger.error(f"Error in generation step: {e}", exc_info=True)
-                        # 通知所有待处理的请求失败
-                        self._fail_all_pending_requests(e)
-                else:
+                if tick.shutdown:
+                    break
+
+                # 认领那些绕过 update_from_output 直接进入 finished 的序列（如 abort）
+                self._reconcile_finished_requests()
+
+                if not tick.should_step:
                     # 没有请求时短暂休眠，避免空转
                     time.sleep(0.001)
+                    continue
+
+                if iteration % 100 == 1:  # 每100次循环记录一次
+                    logger.debug(
+                        f"Background loop iteration {iteration}: "
+                        f"pending_requests={len(self._pending_requests)}"
+                    )
+
+                try:
+                    self._step()
+                except Exception as e:
+                    logger.error(f"Error in generation step: {e}", exc_info=True)
+                    # 通知所有待处理的请求失败
+                    self._fail_all_pending_requests(e)
+                    # 把 Shutdown 投回队列，让下一轮 tick 广播出去，
+                    # 从而使其它 rank 也能退出，而不是卡到超时
+                    if self._tp:
+                        self._enqueue_command(ShutdownCommand())
 
         except Exception as e:
             logger.error(f"Fatal error in background loop: {e}", exc_info=True)
 
         finally:
+            if self._tp:
+                # 退出后主线程还要做 barrier / destroy_process_group，解除登记
+                register_collective_thread(None)
+            self._running = False
+            self._shutdown_event.set()
             logger.info("Background loop exited")
 
-    def _process_new_requests(self) -> None:
-        """从队列取出新请求并添加到 Engine
-
-        非阻塞，一次处理队列中所有可用的请求
+    def _command_tick(self) -> TickResult:
         """
-        processed_count = 0
-        while not self._shutdown_event.is_set():
+        每轮迭代恰好调用一次，是张量并行下唯一的同步点。
+
+        关闭张量并行时退化为"取本地队列 + 判断是否有请求"。
+        开启时 driver 先取出并应用自己的指令，然后把本轮指令、应用之后的
+        ``should_step`` 与退出标记一起广播；其它 rank 收到后应用同一批指令，
+        并校验自己算出的状态与 driver 一致——不一致说明两边已经分叉，必须立刻
+        报错，否则接下来一定挂死在集合通信上。
+        """
+        if not self._tp:
+            commands, local_requests = self._drain_local_queue()
+            shutdown = self._apply_commands(commands, local_requests)
+            return TickResult(shutdown=shutdown, should_step=self._has_pending_requests())
+
+        payload: dict[str, Any] | None = None
+        if is_driver():
+            commands, local_requests = self._drain_local_queue()
+            shutdown = self._apply_commands(commands, local_requests)
+            payload = {
+                "commands": [command.to_payload() for command in commands],
+                "shutdown": shutdown,
+                "should_step": self._has_pending_requests(),
+            }
+
+        received = broadcast_object(payload, src=0)
+        if not isinstance(received, dict):
+            raise RuntimeError(f"指令广播返回了非预期类型: {type(received)!r}")
+
+        if is_driver():
+            return TickResult(
+                shutdown=bool(received["shutdown"]),
+                should_step=bool(received["should_step"]),
+            )
+
+        commands = [command_from_payload(item) for item in received["commands"]]
+        shutdown = self._apply_commands(commands, {})
+        should_step = self._has_pending_requests()
+
+        if shutdown != received["shutdown"] or should_step != received["should_step"]:
+            raise RuntimeError(
+                "张量并行各 rank 的调度状态出现分叉："
+                f"本地 should_step={should_step}/shutdown={shutdown}，"
+                f"driver should_step={received['should_step']}/shutdown={received['shutdown']}"
+            )
+
+        return TickResult(shutdown=shutdown, should_step=should_step)
+
+    def _drain_local_queue(self) -> tuple[list[Command], dict[str, GenerationRequest]]:
+        """取出本地队列中的所有项，转成待广播的指令。
+
+        非阻塞，一次处理队列中所有可用的项。本进程提交的原始请求会一并返回，
+        driver 应用指令时直接复用该对象（避免无谓地重建请求）。
+
+        Returns:
+            (instructions, local_requests)：后者仅在 driver 上非空
+        """
+        commands: list[Command] = []
+        local_requests: dict[str, GenerationRequest] = {}
+
+        while True:
             try:
-                # 非阻塞获取
-                pending_request = self._request_queue.get_nowait()
-                processed_count += 1
-
-                # 添加到 Engine 的 scheduler
-                self.engine.scheduler.add_request(pending_request.request)
-
-                # 记录到待处理请求
-                request_id = pending_request.request.request_id
-                self._pending_requests[request_id] = pending_request
-
-                logger.debug(
-                    f"Request {request_id} added to scheduler (stream={pending_request.is_stream})"
-                )
-
+                item = self._request_queue.get_nowait()
             except Empty:
-                # 队列为空，退出
                 break
 
-            except Exception as e:
-                logger.error(f"Error processing new request: {e}", exc_info=True)
+            if isinstance(item, PendingRequest):
+                request_id = item.request.request_id
+                self._pending_requests[request_id] = item
+                local_requests[request_id] = item.request
+                commands.append(AddRequestCommand.from_request(item.request))
+                logger.debug(f"Request {request_id} added to scheduler (stream={item.is_stream})")
+            else:
+                commands.append(item)
 
-        if processed_count > 0:
-            logger.info(f"Processed {processed_count} new requests from queue")
+        if commands:
+            logger.info(f"Processed {len(commands)} items from queue")
+
+        return commands, local_requests
+
+    def _apply_commands(
+        self,
+        commands: list[Command],
+        local_requests: dict[str, GenerationRequest],
+    ) -> bool:
+        """按顺序应用本轮指令。
+
+        Args:
+            commands: 本轮指令
+            local_requests: 本进程提交的原始请求（driver 用），follower 传空
+
+        Returns:
+            是否收到退出指令
+        """
+        for command in commands:
+            if isinstance(command, ShutdownCommand):
+                return True
+
+            if isinstance(command, AbortRequestCommand):
+                self.engine.scheduler.abort_request(command.request_id)
+                continue
+
+            if isinstance(command, AddRequestCommand):
+                request = local_requests.get(command.request_id)
+                if request is None:
+                    # follower：用广播来的字段重建出与 driver 等价的请求
+                    request = command.to_request(self._device)
+                self.engine.scheduler.add_request(request)
+
+        return False
+
+    def _reconcile_finished_requests(self) -> None:
+        """认领绕过 ``update_from_output`` 直接进入 ``finished`` 的序列。
+
+        ``Scheduler.abort_request`` 会把被中止的序列直接写进
+        ``scheduler.finished``，不经过 ``update_from_output``。若不在这里主动
+        认领，调用方的 Future / 流式生成器将永远等不到终止信号。
+
+        非 driver rank 没有 ``_pending_requests``，此方法直接返回。
+        """
+        if not self._pending_requests:
+            return
+
+        for request_id in list(self._pending_requests):
+            sequence = self.engine.scheduler.finished.get(request_id)
+            if sequence is not None:
+                self._handle_finished_sequence(sequence)
 
     def _has_pending_requests(self) -> bool:
         """检查是否有待处理的请求"""
@@ -466,7 +666,10 @@ class AsyncEngine:
         pending = self._pending_requests.pop(request_id, None)
 
         if pending is None:
-            logger.warning(f"Finished sequence {request_id} not found in pending")
+            # 非 driver rank 没有本地调用方，_pending_requests 恒为空，
+            # 每个完成的序列都会走到这里——这不是异常，不要刷告警
+            if is_driver():
+                logger.warning(f"Finished sequence {request_id} not found in pending")
             return
 
         elapsed = time.time() - pending.submitted_time

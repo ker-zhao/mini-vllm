@@ -280,9 +280,9 @@ else:
 - [ ] 完整的生成流程
 
 ### Week 13 (分布式)
-- [ ] Tensor Parallelism
+- [x] Tensor Parallelism（Qwen1，Megatron 风格层内切分）
 - [ ] Pipeline Parallelism
-- [ ] 多 GPU 支持
+- [ ] 多 GPU 支持（NCCL 路径待真多卡环境验证）
 
 ---
 

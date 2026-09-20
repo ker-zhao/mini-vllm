@@ -10,6 +10,7 @@ import torch
 
 from minillm import Engine, SchedulerConfig
 from minillm.async_engine import AsyncEngine, StreamEnd
+from minillm.distributed.switch import is_driver, use_tp
 from minillm.generation.request import GenerationRequest
 from minillm.models.base_model import BaseModel
 from minillm.scheduler import SchedulingPolicy
@@ -497,17 +498,25 @@ class InferenceService:
 
     def abort_request(self, request_id: str) -> bool:
         """
-        中止请求
+        请求中止一个请求。
+
+        走 AsyncEngine 的指令队列而不是直接改 Scheduler：HTTP 线程若在 worker
+        正做集合通信时修改调度状态，张量并行下会让各 rank 立刻分叉。
+        真正的中止由 worker 线程在下一轮同步点执行，因此本方法返回的是
+        **指令是否成功入队**，不是"已经中止完成"。
+
+        被中止的请求会以 finish_reason='aborted' 完成，调用方即使拿不到
+        中止结果也能正常收到终止信号。
 
         Args:
             request_id: 请求 ID
 
         Returns:
-            是否成功中止
+            中止指令是否成功入队
         """
         try:
-            self.async_engine.engine.abort_request(request_id)
-            logger.info(f"Request {request_id} aborted")
+            self.async_engine.abort_request(request_id)
+            logger.info(f"Request {request_id} abort requested")
             return True
         except Exception as e:
             logger.error(f"Failed to abort request {request_id}: {e}")
@@ -542,20 +551,42 @@ class InferenceService:
         self._total_time = 0.0
         logger.info("Stats reset")
 
+    def wait_until_shutdown(self) -> None:
+        """等待 driver 广播退出指令。
+
+        供非 driver rank 使用：它们不提供 HTTP 服务，只需留在后台线程里参与
+        集合通信，直到 driver 广播出 Shutdown。
+        """
+        self.async_engine.wait_for_shutdown()
+
     def shutdown(self, timeout: float = 10.0) -> None:
         """关闭推理服务
+
+        driver 主动发起停机（投递 Shutdown 指令，由 worker 广播给所有 rank，
+        保证各 rank 在同一轮退出）；非 driver 不能主动发起，只能在广播点等待，
+        否则会在其它 rank 还停在集合通信上时提前退出。
 
         Args:
             timeout: 等待异步引擎停止的超时时间（秒）
         """
         logger.info("Shutting down InferenceService...")
-        self.async_engine.stop(timeout=timeout)
+
+        if use_tp() and not is_driver():
+            self.async_engine.wait_for_shutdown()
+        else:
+            self.async_engine.stop(timeout=timeout)
+
         logger.info("InferenceService shut down")
 
     def __del__(self):
-        """析构函数，确保清理资源"""
+        """析构函数，确保清理资源
+
+        只做本地清理：process group 的销毁必须由主线程在显式 shutdown 路径上
+        完成——解释器退出时 ``__del__`` 可能从任意线程触发，此时销毁进程组会让
+        仍在集合通信中的 rank 崩溃。
+        """
         try:
             if hasattr(self, "async_engine") and self.async_engine._running:
-                self.shutdown(timeout=5.0)
+                self.async_engine.stop(timeout=5.0)
         except Exception:
             pass  # 忽略清理错误

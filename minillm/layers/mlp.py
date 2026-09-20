@@ -4,6 +4,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from minillm.distributed.tp_layers import ColumnParallelLinear, RowParallelLinear
 from minillm.triton_ops import swiglu as _triton_swiglu
 from minillm.triton_ops.switch import use_triton_ops
 
@@ -23,6 +24,11 @@ class SwiGLU_MLP(nn.Module):
     Architecture: output = down_proj(act(gate_proj(x)) * up_proj(x))
 
     这是现代 LLM 中最常用的 MLP 结构，使用门控线性单元（Gated Linear Unit）
+
+    张量并行：``gate_proj`` / ``up_proj`` 按输出维切（列并行），
+    ``down_proj`` 按输入维切（行并行）并由层内 all-reduce 归约。
+    因为 ``act(gate) * up`` 是逐元素运算，两边的列并行切片天然对齐，
+    所以 gate/up 与 down 之间**不需要任何通信**。
     """
 
     def __init__(
@@ -43,10 +49,11 @@ class SwiGLU_MLP(nn.Module):
         self.hidden_size = hidden_size
         self.intermediate_size = intermediate_size
 
-        # 三个线性层
-        self.gate_proj = nn.Linear(self.hidden_size, self.intermediate_size, bias=bias)
-        self.up_proj = nn.Linear(self.hidden_size, self.intermediate_size, bias=bias)
-        self.down_proj = nn.Linear(self.intermediate_size, self.hidden_size, bias=bias)
+        # 三个线性层。down_proj 的 all-reduce 在 RowParallelLinear 内部完成，
+        # 因此本层无需显式调用集合通信。
+        self.gate_proj = ColumnParallelLinear(self.hidden_size, self.intermediate_size, bias=bias)
+        self.up_proj = ColumnParallelLinear(self.hidden_size, self.intermediate_size, bias=bias)
+        self.down_proj = RowParallelLinear(self.intermediate_size, self.hidden_size, bias=bias)
 
         # 激活函数
         if hidden_act not in ACT2FN:

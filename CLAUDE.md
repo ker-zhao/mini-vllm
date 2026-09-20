@@ -137,15 +137,21 @@ minillm serve \
    - `switch.py`：`use_triton_ops()` 启用开关，由 `MINILLM_USE_TRITON_OPS` 控制
    - 与 `attention/` 的分工：这里放通用算子，`attention/` 放 PagedAttention 专用内核
 8. **generation/** - 采样策略（Greedy, Temperature, Top-K, Top-P）与 Sequence 状态管理
-9. **layers/** - 可复用模型层：RMSNorm、MLP、RotaryEmbedding、GDN 注意力（Qwen3.5 使用）
+9. **distributed/** - 张量并行
+   - `switch.py`：叶子模块，持有全局上下文与 `use_tp()`，任何代码都可安全导入
+   - `context.py`：process group 的初始化/销毁；`comm.py`：集合通信封装（关闭时全为 no-op）
+   - `tp_layers.py`：列/行/词表并行切分层；`commands.py`：driver 广播的指令
+   - `bootstrap.py`：`--tp-size N` 自举成 torchrun
+   - Qwen1 已接入；切分逻辑归层自己所有（`tp_load_weight`），加载器通过 `collect_weight_loaders` 分发
+10. **layers/** - 可复用模型层：RMSNorm、MLP、RotaryEmbedding、GDN 注意力（Qwen3.5 使用）
    - `RMSNorm`、`SwiGLU_MLP`、`RotaryEmbedding` 会按开关转发到 `triton_ops`，torch 实现保留作回退与对照
-10. **models/** - 模型架构实现
+11. **models/** - 模型架构实现
    - `qwen/`: Qwen 1/2 系列
    - `qwen3_5/`: Qwen 3.5 系列（GDN 注意力 + 新的 RoPE 实现，使用各自的 `Qwen3_5*` 层，不走 `triton_ops`）
    - 每个模型目录含 `model.py`、`decoder.py`、`attention.py`、`loader.py`
-11. **config/** - 模型配置（model_config.py、qwen3_5_config.py）
-12. **model_loader/** - 权重加载（base_loader.py、default_loader.py、weight_utils.py）
-13. **tokenizer/** - TokenizerWrapper（处理好 EOS token 默认值）
+12. **config/** - 模型配置（model_config.py、qwen3_5_config.py）
+13. **model_loader/** - 权重加载（base_loader.py、default_loader.py、weight_utils.py）
+14. **tokenizer/** - TokenizerWrapper（处理好 EOS token 默认值）
 
 ### 模型注册机制
 
@@ -230,5 +236,10 @@ class QWenLMHeadModel(nn.Module):
 - 使用 Triton 内核时，BLOCK_SIZE 必须是 2 的幂且 ≤ 128
 - Continuous Batching 依赖于序列的 `is_finished()` 方法正确判断完成状态
 - 服务器的 tokenizer 初始化必须处理好 EOS token 的默认值
+- **张量并行下模型前向只能由 `AsyncEngine` 的 worker 线程执行**：各 rank 靠
+  该线程循环体第一句 `_command_tick()` 保持 lockstep，任何其它线程（如 HTTP
+  线程）跑前向都会发起无人匹配的集合通信，让所有 rank 挂死到超时
+  （`comm.register_collective_thread` 会把这类调用变成立刻报错）
+- 张量并行下 KV cache 的 `num_kv_heads`、设备（`cuda:N`）都必须按 rank 配置
 - 慢速模型测试会加载数 GB 的权重，不要并行运行慢速测试
 - 禁止提交模型权重、API key、`.env.local` 或机器特定路径

@@ -664,7 +664,12 @@ def test_has_unfinished_requests(scheduler):
 
 
 def test_abort_request_in_waiting(scheduler):
-    """测试中止等待中的请求"""
+    """测试中止等待中的请求
+
+    被中止的请求必须留下一个 finish_reason='aborted' 的序列：调用方
+    （AsyncEngine）是靠 finished 里的序列来唤醒 Future / 流式生成器的，
+    若只是把它从 waiting 队列里移除，调用方会永远阻塞。
+    """
     request = create_request(prompt_len=10)
     scheduler.add_request(request)
 
@@ -673,7 +678,12 @@ def test_abort_request_in_waiting(scheduler):
     scheduler.abort_request(request.request_id)
 
     assert scheduler.num_waiting_requests() == 0
-    assert scheduler.num_finished_requests() == 0
+    assert scheduler.num_finished_requests() == 1
+
+    sequence = scheduler.get_sequence(request.request_id)
+    assert sequence is not None
+    assert sequence.finish_reason == "aborted"
+    assert sequence.generated_token_ids == []
 
 
 def test_abort_request_in_running(scheduler):

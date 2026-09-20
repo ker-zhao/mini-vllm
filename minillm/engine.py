@@ -63,7 +63,11 @@ class Engine:
         # 因为 load_model 可能被显式指定为其他 dtype）
         model_dtype = next(model.parameters(), torch.empty(0)).dtype
         self.scheduler = Scheduler(
-            scheduler_config, model_config=model_config, model_dtype=model_dtype
+            scheduler_config,
+            model_config=model_config,
+            model_dtype=model_dtype,
+            # 张量并行下必须是具体设备（cuda:N），否则 KV cache 会落到 device 0
+            device=device,
         )
         self.model_runner = ModelRunner(
             model, device=device, block_manager=self.scheduler.get_block_manager()

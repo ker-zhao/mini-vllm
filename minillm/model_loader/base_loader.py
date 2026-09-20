@@ -3,6 +3,7 @@ from abc import ABC, abstractmethod
 import torch
 
 from ..config.model_config import ModelConfig
+from ..distributed.switch import get_tp_context, use_tp
 from ..models import get_config_class, get_model_class
 from ..models.base_model import BaseModel
 from ..utils.dtype_utils import resolve_dtype
@@ -21,16 +22,34 @@ class BaseModelLoader(ABC):
         初始化加载器
 
         Args:
-            **kwargs: 额外配置（为分布式预留）
-                - tp_rank: Tensor Parallelism rank (Week 13)
-                - tp_size: Tensor Parallelism size (Week 13)
+            **kwargs: 额外配置
+                - tp_rank: Tensor Parallelism rank
+                - tp_size: Tensor Parallelism size
         """
         self.tp_rank = kwargs.get("tp_rank", 0)
         self.tp_size = kwargs.get("tp_size", 1)
+        self._validate_tp_config()
 
-        if self.tp_size > 1:
-            logger.warning(
-                "Tensor Parallelism is not implemented in Week 9. tp_size will be ignored."
+    def _validate_tp_config(self) -> None:
+        """
+        校验加载器参数与已初始化的张量并行上下文是否一致。
+
+        权重的切分由 :mod:`minillm.distributed` 的全局上下文驱动，
+        这里的一致性检查用于尽早发现"传了 tp_size 但没初始化 process group"
+        这类配置错误。张量并行关闭时直接返回。
+        """
+        if not use_tp():
+            return
+
+        ctx = get_tp_context()
+        if ctx is None:  # pragma: no cover - use_tp() 为真时 ctx 必然存在
+            return
+
+        if self.tp_size != ctx.world_size or self.tp_rank != ctx.rank:
+            raise ValueError(
+                f"加载器参数与张量并行上下文不一致: "
+                f"tp_rank={self.tp_rank}/tp_size={self.tp_size}，"
+                f"但上下文为 rank={ctx.rank}/world_size={ctx.world_size}"
             )
 
     def load_model(

@@ -7,12 +7,26 @@ import torch
 from minillm.attention.block_manager import BlockManager
 from minillm.attention.block_table import BlockTable
 from minillm.core.model_runner_output import ModelRunnerOutput
+from minillm.distributed.switch import tp_size
 from minillm.generation.request import GenerationRequest, RequestStatus
 from minillm.generation.sequence import Sequence
 from minillm.scheduler.policy import SchedulingPolicy
 from minillm.scheduler.scheduler_config import SchedulerConfig
 from minillm.scheduler.scheduler_output import ScheduledRequest, SchedulerOutput
 from minillm.utils.dtype_utils import resolve_dtype
+
+
+def _local_kv_heads(num_kv_heads: int) -> int:
+    """
+    本 rank 实际持有的 KV head 数。
+
+    K/V 的 head 与 Q 一样按 rank 连续同序划分，这样 PagedAttention 的 kernel
+    能直接从张量形状推出 head 数，无需任何额外映射。
+    """
+    world = tp_size()
+    if world > 1 and num_kv_heads % world != 0:
+        raise ValueError(f"num_key_value_heads={num_kv_heads} 无法被 tp_size={world} 整除")
+    return num_kv_heads // world
 
 
 class Scheduler:
@@ -27,7 +41,13 @@ class Scheduler:
     - 支持 Paged Attention 的 BlockManager 集成
     """
 
-    def __init__(self, config: SchedulerConfig, model_config=None, model_dtype=None):
+    def __init__(
+        self,
+        config: SchedulerConfig,
+        model_config=None,
+        model_dtype=None,
+        device: str | None = None,
+    ):
         self.config = config
 
         # 请求队列：waiting -> running -> finished
@@ -44,8 +64,9 @@ class Scheduler:
             if model_config is None:
                 raise ValueError("model_config is required when enable_paged_attention=True")
 
-            # 计算 head_dim
+            # head_dim 不切分（每个 head 的维度保持完整），切的是 head 的数量
             head_dim = model_config.hidden_size // model_config.num_attention_heads
+            num_kv_heads = _local_kv_heads(model_config.num_key_value_heads)
 
             # KV cache 的 dtype 必须与模型权重一致，否则 PagedAttention 写入时
             # 会发生隐式降精度（或 dtype 不匹配报错）
@@ -55,10 +76,13 @@ class Scheduler:
                 block_size=config.block_size,
                 num_blocks=config.num_gpu_blocks,
                 num_layers=model_config.num_hidden_layers,
-                num_kv_heads=model_config.num_key_value_heads,
+                num_kv_heads=num_kv_heads,
                 head_dim=head_dim,
                 dtype=kv_dtype,
-                device="cuda" if torch.cuda.is_available() else "cpu",
+                device=device or ("cuda" if torch.cuda.is_available() else "cpu"),
+                # 张量并行下固定打乱种子，让各 rank 的物理块顺序一致、便于复现；
+                # 单卡时保持 None 以维持原有行为（零回归）
+                shuffle_seed=0 if tp_size() > 1 else None,
             )
 
     def add_request(self, request: GenerationRequest) -> None:
@@ -385,11 +409,34 @@ class Scheduler:
         return len(self.finished)
 
     def abort_request(self, request_id: str) -> None:
-        """中止请求"""
-        # 从 waiting 队列移除
-        self.waiting = deque([req for req in self.waiting if req.request_id != request_id])
+        """中止请求
 
-        # 从 running 队列移除
+        无论请求处于 waiting 还是 running，都要在 ``finished`` 里留下一个已完成的
+        Sequence：调用方（AsyncEngine）是靠 ``finished`` 里的序列来唤醒 Future /
+        流式生成器的，若只是把请求从 waiting 队列里移除，调用方将永远阻塞。
+        """
+        # waiting：尚未建立 Sequence，这里补一个已中止的
+        for request in list(self.waiting):
+            if request.request_id != request_id:
+                continue
+
+            self.waiting.remove(request)
+            request.status = RequestStatus.ABORTED
+
+            prompt_ids = request.prompt_token_ids
+            if prompt_ids is None:
+                prompt_ids = torch.empty(0, dtype=torch.long)
+
+            sequence = Sequence(
+                request_id=request.request_id,
+                prompt_token_ids=prompt_ids,
+                request=request,
+            )
+            sequence.mark_finished("aborted")
+            self.finished[request_id] = sequence
+            return
+
+        # running：正常释放资源并记录
         if request_id in self.running:
             request, sequence = self.running[request_id]
             request.status = RequestStatus.ABORTED

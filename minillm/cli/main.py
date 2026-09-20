@@ -59,8 +59,7 @@ def main():
         "--device",
         type=str,
         default="cuda",
-        choices=["cuda", "cpu"],
-        help="运行设备 (默认: cuda)",
+        help="运行设备，支持 cuda / cuda:N / cpu (默认: cuda)",
     )
     serve_parser.add_argument(
         "--max-concurrent",
@@ -95,7 +94,22 @@ def main():
     serve_parser.add_argument(
         "--reload",
         action="store_true",
-        help="启用自动重载 (开发模式)",
+        help="启用自动重载 (开发模式，与 --tp-size > 1 不兼容)",
+    )
+    serve_parser.add_argument(
+        "--tensor-parallel-size",
+        "--tp-size",
+        dest="tp_size",
+        type=int,
+        default=1,
+        help="张量并行度 (默认: 1，即关闭)。>1 时会自动以 torchrun 拉起 N 个进程",
+    )
+    serve_parser.add_argument(
+        "--tp-backend",
+        type=str,
+        default="auto",
+        choices=["auto", "nccl", "gloo"],
+        help="张量并行的集合通信后端 (默认: auto，按可见 GPU 数选择)",
     )
 
     # 解析参数
@@ -106,7 +120,9 @@ def main():
 
     # 执行命令
     if args.command == "serve":
-        serve_command(args)
+        # 把 serve 之后的原始参数原样传给子进程（自举成 torchrun 时要用）
+        serve_argv = sys.argv[2:]
+        serve_command(args, serve_argv)
     else:
         parser.print_help()
         sys.exit(1)

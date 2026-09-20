@@ -5,6 +5,8 @@ import logging
 import torch
 
 from minillm.core.model_runner_output import ModelRunnerOutput
+from minillm.distributed.comm import all_gather_last_dim, broadcast_tensor
+from minillm.distributed.switch import is_driver, use_tp
 from minillm.generation.sampler import Sampler
 from minillm.generation.sequence import Sequence
 from minillm.models.base_model import BaseModel, PastKeyValues
@@ -383,45 +385,112 @@ class ModelRunner:
         Returns:
             (sampled_token_ids, logprobs)
         """
-        sampled_token_ids = {}
-        logprobs = {}
+        # 统一升到 fp32：fp16 下对 15 万维做 softmax / cumsum / log 精度不足，
+        # 且 log(极小概率) 会下溢为 -inf
+        rows = [logits[0, -1, :].float() for logits in logits_list]
 
-        for logits, request_id in zip(logits_list, request_ids, strict=False):
-            # 获取最后一个 token 的 logits
-            # 统一升到 fp32：fp16 下对 15 万维做 softmax / cumsum / log 精度不足，
-            # 且 log(极小概率) 会下溢为 -inf
-            next_token_logits = logits[0, -1, :].float()  # [vocab_size]
+        if use_tp():
+            return self._sample_batch_tensor_parallel(rows, request_ids, running_sequences)
 
-            # 获取该序列对应的请求参数
-            sequence = running_sequences[request_id]
-            request = sequence.request
-
-            # 使用请求中的实际采样参数，如果没有 request 则使用默认值
-            if request is not None:
-                temperature = request.temperature
-                top_k = request.top_k
-                top_p = request.top_p
-            else:
-                # 默认采样参数
-                temperature = 1.0
-                top_k = -1
-                top_p = 1.0
-
-            token_id = self.sampler.sample(
-                next_token_logits,
-                temperature=temperature,
-                top_k=top_k,
-                top_p=top_p,
-            )
-
-            # 计算 logprob
-            probs = torch.softmax(next_token_logits, dim=-1)
-            logprob = torch.log(probs[token_id]).item()
-
+        sampled_token_ids: dict[str, int] = {}
+        logprobs: dict[str, float] = {}
+        for row, request_id in zip(rows, request_ids, strict=False):
+            token_id, logprob = self._sample_request(row, request_id, running_sequences)
             sampled_token_ids[request_id] = token_id
             logprobs[request_id] = logprob
 
         return sampled_token_ids, logprobs
+
+    def _sample_request(
+        self,
+        next_token_logits: torch.Tensor,
+        request_id: str,
+        running_sequences: dict[str, Sequence],
+    ) -> tuple[int, float]:
+        """
+        对单个请求采样下一个 token。
+
+        Args:
+            next_token_logits: [vocab_size]，已升到 fp32
+            request_id: 请求 ID
+            running_sequences: 运行中的序列字典，用于获取采样参数
+
+        Returns:
+            (token_id, logprob)
+        """
+        sequence = running_sequences[request_id]
+        request = sequence.request
+
+        # 使用请求中的实际采样参数，如果没有 request 则使用默认值
+        if request is not None:
+            temperature = request.temperature
+            top_k = request.top_k
+            top_p = request.top_p
+        else:
+            temperature = 1.0
+            top_k = -1
+            top_p = 1.0
+
+        token_id = self.sampler.sample(
+            next_token_logits,
+            temperature=temperature,
+            top_k=top_k,
+            top_p=top_p,
+        )
+
+        probs = torch.softmax(next_token_logits, dim=-1)
+        logprob = torch.log(probs[token_id]).item()
+
+        return token_id, logprob
+
+    def _sample_batch_tensor_parallel(
+        self,
+        rows: list[torch.Tensor],
+        request_ids: list[str],
+        running_sequences: dict[str, Sequence],
+    ) -> tuple[dict[str, int], dict[str, float]]:
+        """
+        张量并行下的采样。
+
+        各 rank 的 logits 是词表维的分片，先 all-gather 拼回全量；随后
+        **只有 driver（rank 0）真正采样**，再把自己的结果广播给其它 rank。
+
+        为什么用广播而不是各 rank 独立采样：采样走的是全局 RNG
+        （``minillm.generation.sampler`` 用的是不带 ``generator`` 的
+        ``torch.multinomial``），各进程的 RNG 状态互不相同，即使 logits
+        完全一致也会采出不同的 token。显式广播把"各 rank 结果一致"变成强保证，
+        而不是依赖"RNG 消耗序列完全相同"这种难以维护的隐含约束。
+        （vLLM 走的是后者：靠 worker 启动时统一 seed + 完全一致的消费顺序。）
+
+        注意：``request_ids`` 的顺序由各 rank 本地 Scheduler 的调度结果决定，
+        两边必须一致——这是控制流层面要保证的事（见 ``AsyncEngine._command_tick``）。
+        """
+        if not rows:
+            return {}, {}
+
+        local_logits = torch.stack(rows, dim=0)  # [num_reqs, vocab_size / tp]
+        full_logits = all_gather_last_dim(local_logits)  # [num_reqs, vocab_size]
+
+        num_reqs = len(request_ids)
+        device = full_logits.device
+        token_ids = torch.zeros(num_reqs, dtype=torch.long, device=device)
+        logprobs_tensor = torch.zeros(num_reqs, dtype=torch.float32, device=device)
+
+        if is_driver():
+            for i, request_id in enumerate(request_ids):
+                token_id, logprob = self._sample_request(
+                    full_logits[i], request_id, running_sequences
+                )
+                token_ids[i] = token_id
+                logprobs_tensor[i] = logprob
+
+        broadcast_tensor(token_ids)
+        broadcast_tensor(logprobs_tensor)
+
+        return (
+            dict(zip(request_ids, token_ids.tolist(), strict=True)),
+            dict(zip(request_ids, logprobs_tensor.tolist(), strict=True)),
+        )
 
     def _organize_kv_caches(
         self,

@@ -4,6 +4,7 @@ from typing import Any
 import torch
 import torch.nn as nn
 
+from minillm.distributed.tp_layers import collect_weight_loaders
 from minillm.utils.logger import init_logger
 
 logger = init_logger(__name__)
@@ -15,6 +16,10 @@ def load_qwen_weights(
     """
     加载 Qwen 权重
 
+    接入了张量并行的层（实现了 ``tp_load_weight``）会把 checkpoint 里的
+    **全局权重**自己切片后写入按局部形状分配的参数；其余参数走原来的
+    "形状一致就拷贝"路径。因此张量并行关闭时行为与之前完全一致。
+
     Args:
         model: QWenLMHeadModel 实例
         weights_iterator: HuggingFace 权重迭代器 (name, tensor)
@@ -23,6 +28,7 @@ def load_qwen_weights(
         loaded_params: 已加载的参数名称集合
     """
     loaded_params = set()
+    sharded_layers = collect_weight_loaders(model)
 
     for hf_name, tensor in weights_iterator:
         # 处理权重名称映射
@@ -30,6 +36,18 @@ def load_qwen_weights(
 
         if our_name is None:
             # 跳过不需要的权重
+            continue
+
+        # 按局部形状切分的层自己负责校验与写入
+        sharded = sharded_layers.get(our_name)
+        if sharded is not None:
+            layer, param_name = sharded
+            try:
+                layer.tp_load_weight(param_name, tensor)
+            except ValueError as exc:
+                logger.warning(f"Failed to load {our_name} (from {hf_name}): {exc}")
+                continue
+            loaded_params.add(our_name)
             continue
 
         # 获取对应的参数

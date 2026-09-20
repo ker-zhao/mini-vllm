@@ -6,6 +6,7 @@ from pathlib import Path
 import torch
 
 from minillm import load_model
+from minillm.distributed.switch import use_tp
 from minillm.models.base_model import BaseModel
 from minillm.tokenizer import TokenizerWrapper
 
@@ -24,6 +25,8 @@ class ModelManager:
         model_path: str,
         device: str = "cuda",
         trust_remote_code: bool = True,
+        tp_rank: int = 0,
+        tp_size: int = 1,
     ):
         """
         初始化模型管理器
@@ -32,12 +35,16 @@ class ModelManager:
             model_path: 模型路径 (本地路径或 HuggingFace model ID)
             device: 设备 (cuda/cpu)
             trust_remote_code: 是否信任远程代码
+            tp_rank: 张量并行 rank（由 torchrun 提供）
+            tp_size: 张量并行度
         """
         self.model_path = (
             Path(model_path) if "/" not in model_path or Path(model_path).exists() else model_path
         )
         self.device = device
         self.trust_remote_code = trust_remote_code
+        self.tp_rank = tp_rank
+        self.tp_size = tp_size
 
         self._model: BaseModel | None = None
         self._tokenizer: TokenizerWrapper | None = None
@@ -62,10 +69,13 @@ class ModelManager:
         try:
             logger.info(f"Loading model from {self.model_path}...")
 
-            # 加载模型
+            # 加载模型（tp_rank/tp_size 会传给加载器做一致性校验；
+            # 权重实际怎么切分由 minillm.distributed 的全局上下文决定）
             self._model = load_model(
                 str(self.model_path),
                 device=self.device,
+                tp_rank=self.tp_rank,
+                tp_size=self.tp_size,
             )
             self._model.eval()  # 设置为评估模式
 
@@ -148,6 +158,11 @@ class ModelManager:
         """
         健康检查
 
+        张量并行下**不做**真实前向：健康检查运行在 HTTP 线程上，而模型前向
+        必须由 AsyncEngine 的唯一 worker 线程驱动——各 rank 靠该线程的固定同步点
+        保持 lockstep。在 HTTP 线程里跑前向会发起没人匹配的集合通信，让所有
+        rank 一起挂死到超时（实测症状是 /health 卡满 180s 后 gloo pair 被关闭）。
+
         Returns:
             健康状态字典
         """
@@ -155,6 +170,14 @@ class ModelManager:
             return {
                 "status": "unhealthy",
                 "reason": "Model not loaded",
+            }
+
+        if use_tp():
+            return {
+                "status": "healthy",
+                "model_name": self._model_name,
+                "device": self.device,
+                "forward_check": "skipped (tensor parallel)",
             }
 
         try:

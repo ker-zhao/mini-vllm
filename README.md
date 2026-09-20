@@ -114,11 +114,54 @@ minillm/
 ├── core/                 # 核心推理引擎
 ├── scheduler/            # 请求调度器
 ├── attention/            # PagedAttention 实现
+├── distributed/          # 张量并行（切分层、集合通信、控制流）
 ├── generation/           # 文本生成逻辑
 ├── models/               # 模型实现 (Qwen, Llama)
 ├── model_loader/         # 模型加载器
 └── engine.py             # 推理引擎入口
 ```
+
+## 🔀 Tensor Parallelism
+
+把模型按层内维度切到多张卡上，每张卡只存 `1/N` 的权重：
+
+```bash
+# 2 卡张量并行
+minillm serve --model /path/to/qwen-1.8B --tp-size 2
+
+# 也支持直接用 torchrun
+torchrun --nproc_per_node=2 -m minillm.cli.main serve --model /path/to/model --tp-size 2
+```
+
+`--tp-size > 1` 时会自动以 torchrun 拉起 N 个进程（每进程一张卡，NCCL 通信），
+只有 rank 0 提供 HTTP 服务，其它 rank 参与集合通信。
+
+**切分方式**（Megatron 风格）：Q/K/V 按 head 切、`c_proj`/`down_proj` 行并行 +
+all-reduce、`gate`/`up_proj` 列并行、`wte`/`lm_head` 按词表切、KV cache 按 head 切，
+RMSNorm 与 RoPE 表复制。
+
+**当前限制**：只支持 Qwen1；`vocab_size`、`num_attention_heads`、
+`num_key_value_heads`、MLP 中间维都必须能被 `tp_size` 整除（第一版不做 padding）；
+与 `--reload` 不兼容。
+
+**单卡模拟**：NCCL 会拒绝两个 rank 落在同一张卡上，所以单卡验证需显式指定
+绝对设备并用 gloo：
+
+```bash
+minillm serve --model /path/to/model --tp-size 2 --device cuda:0 --tp-backend gloo
+```
+
+这能验证控制流与数值正确性，但**不代表 NCCL 路径已被验证**。
+
+**验证工具**：
+
+| 命令 | 作用 |
+|---|---|
+| `pytest tests/test_tp_equivalence.py` | TP=2 与 TP=1 的 logits / greedy 输出对比（真实模型） |
+| `pytest tests/test_tp_control_flow.py` | 请求广播、abort、停机对齐（微型模型，秒级） |
+| `pytest tests/distributed/` | 切分逻辑（纯 CPU，无需多进程） |
+| `torchrun --nproc_per_node=2 scripts/tp_smoke_test.py --model <path> --device cuda:0 --backend gloo` | 手动端到端：参数量、all-gather、生成 |
+| `scripts/check_tp_shutdown.sh <model>` | 手动验证向 torchrun 发 SIGTERM 后所有 rank 干净退出 |
 
 ## 📚 文档
 
@@ -204,6 +247,7 @@ docker-compose up -d
 - 流式输出（SSE）
 - 多种采样策略（Greedy, Temperature, Top-K, Top-P）
 - 调度策略（FCFS, Priority）
+- Tensor Parallelism（多 GPU 支持，当前支持 Qwen1）
 - Docker 部署支持
 
 ### 🚧 计划中
@@ -211,7 +255,6 @@ docker-compose up -d
 - 认证中间件
 - 多模型管理和热加载
 - WebSocket 支持
-- Tensor Parallelism（多 GPU 支持）
 - 模型量化集成
 - Flash Attention 优化
 
