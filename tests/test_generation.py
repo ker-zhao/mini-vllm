@@ -364,10 +364,10 @@ def test_kv_cache_performance(generator, tokenizer):
     print(f"Prompt length: {len(prompt_ids)} tokens")
     print(f"Generated: {sequence_with_cache.num_generated_tokens} tokens")
     print(
-        f"Without cache: {time_no_cache:.3f}s ({time_no_cache/sequence_no_cache.num_generated_tokens*1000:.1f} ms/token)"
+        f"Without cache: {time_no_cache:.3f}s ({time_no_cache / sequence_no_cache.num_generated_tokens * 1000:.1f} ms/token)"
     )
     print(
-        f"With cache: {time_with_cache:.3f}s ({time_with_cache/sequence_with_cache.num_generated_tokens*1000:.1f} ms/token)"
+        f"With cache: {time_with_cache:.3f}s ({time_with_cache / sequence_with_cache.num_generated_tokens * 1000:.1f} ms/token)"
     )
     print(f"Speedup: {speedup:.2f}x")
 

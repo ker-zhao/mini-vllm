@@ -14,7 +14,9 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
-    "ruff>=0.8.0",
+    # 与 .pre-commit-config.yaml 中 ruff-pre-commit 的 rev 保持一致：
+    # 两处版本不同会导致 `ruff format` 结果不一致（见那处的注释）
+    "ruff>=0.16.8,<0.17.0",
     "mypy>=1.11.0",
     "pre-commit>=4.0.0",
 ]
@@ -46,6 +48,10 @@ packages = ["minillm"]
 target-version = "py312"
 line-length = 100
 indent-width = 4
+# 不要格式化 Markdown 里的代码块：文档示例允许手写对齐、多行排布，
+# 而 pre-commit 的 ruff-format hook 也只处理 .py（types_or: [python, pyi, jupyter]）。
+# 两边范围保持一致，裸跑 `ruff format .` 才会与 hook 结果相同。
+extend-exclude = ["*.md"]
 
 [tool.ruff.lint]
 select = [

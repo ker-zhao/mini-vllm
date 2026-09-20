@@ -157,9 +157,9 @@ class TestPagedAttentionNaive:
 
         # 验证
         assert output_paged.shape == output_ref.shape
-        assert torch.allclose(
-            output_paged, output_ref, atol=1e-3, rtol=1e-3
-        ), f"Max diff: {(output_paged - output_ref).abs().max().item()}"
+        assert torch.allclose(output_paged, output_ref, atol=1e-3, rtol=1e-3), (
+            f"Max diff: {(output_paged - output_ref).abs().max().item()}"
+        )
 
     def test_single_sequence_prefill(self, device):
         """测试单个序列的 prefill 场景（query_len > 1）."""
@@ -215,9 +215,9 @@ class TestPagedAttentionNaive:
 
         # 验证
         assert output_paged.shape == output_ref.shape
-        assert torch.allclose(
-            output_paged, output_ref, atol=1e-3, rtol=1e-3
-        ), f"Max diff: {(output_paged - output_ref).abs().max().item()}"
+        assert torch.allclose(output_paged, output_ref, atol=1e-3, rtol=1e-3), (
+            f"Max diff: {(output_paged - output_ref).abs().max().item()}"
+        )
 
     def test_batch_sequences(self, device):
         """测试批量处理多个序列."""
@@ -317,9 +317,9 @@ class TestPagedAttentionNaive:
 
         # 验证
         assert output_paged.shape == output_ref.shape
-        assert torch.allclose(
-            output_paged, output_ref, atol=1e-3, rtol=1e-3
-        ), f"Max diff: {(output_paged - output_ref).abs().max().item()}"
+        assert torch.allclose(output_paged, output_ref, atol=1e-3, rtol=1e-3), (
+            f"Max diff: {(output_paged - output_ref).abs().max().item()}"
+        )
 
     def test_no_gqa(self, device):
         """测试不使用 GQA 的情况（num_heads == num_kv_heads）."""
@@ -389,6 +389,6 @@ class TestPagedAttentionNaive:
 
         # 验证
         assert output_paged.shape == output_ref.shape
-        assert torch.allclose(
-            output_paged, output_ref, atol=1e-3, rtol=1e-3
-        ), f"Max diff: {(output_paged - output_ref).abs().max().item()}"
+        assert torch.allclose(output_paged, output_ref, atol=1e-3, rtol=1e-3), (
+            f"Max diff: {(output_paged - output_ref).abs().max().item()}"
+        )

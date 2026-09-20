@@ -79,9 +79,9 @@ def test_generate_with_eos_token_stops_early():
     # 如果提前停止，检查最后一个 token 是否是 EOS
     if actual_length < seq_len + max_new_tokens:
         last_token = generated_ids[0, -1].item()
-        assert (
-            last_token == eos_token_id
-        ), f"最后一个 token 应该是 EOS ({eos_token_id})，但是是 {last_token}"
+        assert last_token == eos_token_id, (
+            f"最后一个 token 应该是 EOS ({eos_token_id})，但是是 {last_token}"
+        )
         print(f"✅ 遇到 EOS token 提前停止，生成长度: {actual_length - seq_len}/{max_new_tokens}")
     else:
         print(f"ℹ️  未遇到 EOS token，生成完整长度: {actual_length - seq_len}/{max_new_tokens}")
@@ -119,15 +119,15 @@ def test_generate_with_eos_token_first_position():
 
     # 应该只生成 1 个 token（就是 EOS）
     actual_length = generated_ids.shape[1]
-    assert (
-        actual_length == seq_len + 1
-    ), f"应该只生成 1 个 token，但生成了 {actual_length - seq_len} 个"
+    assert actual_length == seq_len + 1, (
+        f"应该只生成 1 个 token，但生成了 {actual_length - seq_len} 个"
+    )
 
     # 检查最后一个 token 是 EOS
     last_token = generated_ids[0, -1].item()
-    assert (
-        last_token == eos_token_id
-    ), f"最后一个 token 应该是 EOS ({eos_token_id})，但是是 {last_token}"
+    assert last_token == eos_token_id, (
+        f"最后一个 token 应该是 EOS ({eos_token_id})，但是是 {last_token}"
+    )
     print("✅ 第一个生成的 token 就是 EOS，立即停止")
 
 

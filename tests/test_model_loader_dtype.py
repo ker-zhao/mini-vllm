@@ -88,9 +88,9 @@ class TestLoadedDtype:
         它是非持久 buffer，会被 Module.to(dtype) 一起降精度；而 cos/sin 是在
         forward 中由它算出的，一旦降精度就不可逆。
         """
-        assert {p.dtype for p in qwen35_model.parameters()} == {
-            torch.float16
-        }, "此测试假定模型以 fp16 加载"
+        assert {p.dtype for p in qwen35_model.parameters()} == {torch.float16}, (
+            "此测试假定模型以 fp16 加载"
+        )
 
         rotaries = [
             (name, module)
@@ -100,6 +100,6 @@ class TestLoadedDtype:
         assert rotaries, "未找到任何 RoPE 模块，测试无效"
 
         for name, rotary in rotaries:
-            assert (
-                rotary.inv_freq.dtype == torch.float32
-            ), f"{name}.inv_freq 被降精度为 {rotary.inv_freq.dtype}，RoPE 会丢精度"
+            assert rotary.inv_freq.dtype == torch.float32, (
+                f"{name}.inv_freq 被降精度为 {rotary.inv_freq.dtype}，RoPE 会丢精度"
+            )

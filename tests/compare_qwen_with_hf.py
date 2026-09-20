@@ -154,9 +154,9 @@ def test_logits_comparison_simple(our_model, hf_model, tokenizer, device):
     print(f"Our logits shape: {our_logits.shape}")
     print(f"HF logits shape: {hf_logits.shape}")
 
-    assert (
-        our_logits.shape == hf_logits.shape
-    ), f"❌ Shape mismatch: ours {our_logits.shape} vs HF {hf_logits.shape}"
+    assert our_logits.shape == hf_logits.shape, (
+        f"❌ Shape mismatch: ours {our_logits.shape} vs HF {hf_logits.shape}"
+    )
 
     max_diff = (our_logits - hf_logits).abs().max().item()
     mean_diff = (our_logits - hf_logits).abs().mean().item()
@@ -271,7 +271,7 @@ def test_generation_comparison(our_model, hf_model, tokenizer, device):
     # 找出第一个不同的位置
     for i, (our_tok, hf_tok) in enumerate(zip(our_generated, hf_generated, strict=False)):
         if our_tok != hf_tok:
-            print(f"  第 {i+1} 个 token 不同: ours={our_tok}, HF={hf_tok}")
+            print(f"  第 {i + 1} 个 token 不同: ours={our_tok}, HF={hf_tok}")
             break
     print()
     return False
@@ -394,14 +394,14 @@ def test_next_token_probabilities(our_model, hf_model, tokenizer, device):
         token_id = our_top_k.indices[i].item()
         prob = our_top_k.values[i].item()
         token = tokenizer.decode([token_id])
-        print(f"  {i+1}. '{token}' (ID: {token_id}, prob: {prob:.4f})")
+        print(f"  {i + 1}. '{token}' (ID: {token_id}, prob: {prob:.4f})")
 
     print(f"\nHF 模型 Top-{k} tokens:")
     for i in range(k):
         token_id = hf_top_k.indices[i].item()
         prob = hf_top_k.values[i].item()
         token = tokenizer.decode([token_id])
-        print(f"  {i+1}. '{token}' (ID: {token_id}, prob: {prob:.4f})")
+        print(f"  {i + 1}. '{token}' (ID: {token_id}, prob: {prob:.4f})")
 
     top_token_match = our_top_k.indices[0] == hf_top_k.indices[0]
     prob_diff = (our_probs - hf_probs).abs().max().item()

@@ -51,9 +51,9 @@ def test_repeat_kv():
     # 检查重复是否正确
     for i in range(num_kv_heads):
         for j in range(n_rep):
-            assert torch.allclose(
-                result[:, i * n_rep + j], x[:, i]
-            ), f"KV head {i} repeat {j} should match original"
+            assert torch.allclose(result[:, i * n_rep + j], x[:, i]), (
+                f"KV head {i} repeat {j} should match original"
+            )
 
 
 def test_repeat_kv_no_repeat():
@@ -334,12 +334,12 @@ def test_apply_rotary_pos_emb_partial():
     q_embed, k_embed = apply_rotary_pos_emb(q, k, cos, sin, unsqueeze_dim=1)
 
     # 检查未旋转的部分保持不变
-    assert torch.allclose(
-        q_embed[..., rotary_dim:], q[..., rotary_dim:]
-    ), "Non-rotary dimensions should remain unchanged"
-    assert torch.allclose(
-        k_embed[..., rotary_dim:], k[..., rotary_dim:]
-    ), "Non-rotary dimensions should remain unchanged"
+    assert torch.allclose(q_embed[..., rotary_dim:], q[..., rotary_dim:]), (
+        "Non-rotary dimensions should remain unchanged"
+    )
+    assert torch.allclose(k_embed[..., rotary_dim:], k[..., rotary_dim:]), (
+        "Non-rotary dimensions should remain unchanged"
+    )
 
 
 def test_rotary_embedding_init():
@@ -364,9 +364,9 @@ def test_rotary_embedding_init():
 
     # 检查 inv_freq 的形状
     expected_inv_freq_len = rope.rotary_dim // 2
-    assert (
-        rope.inv_freq.shape[0] == expected_inv_freq_len
-    ), f"Expected inv_freq length {expected_inv_freq_len}, got {rope.inv_freq.shape[0]}"
+    assert rope.inv_freq.shape[0] == expected_inv_freq_len, (
+        f"Expected inv_freq length {expected_inv_freq_len}, got {rope.inv_freq.shape[0]}"
+    )
 
 
 def test_rotary_embedding_forward():
@@ -418,12 +418,12 @@ def test_rotary_embedding_position_independence():
     cos, sin = rope(x, position_ids)
 
     # 不同位置的编码应该不同
-    assert not torch.allclose(
-        cos[:, 0, :], cos[:, 1, :]
-    ), "Position 0 and 1 should have different encodings"
-    assert not torch.allclose(
-        sin[:, 0, :], sin[:, 1, :]
-    ), "Position 0 and 1 should have different encodings"
+    assert not torch.allclose(cos[:, 0, :], cos[:, 1, :]), (
+        "Position 0 and 1 should have different encodings"
+    )
+    assert not torch.allclose(sin[:, 0, :], sin[:, 1, :]), (
+        "Position 0 and 1 should have different encodings"
+    )
 
 
 def test_rotary_embedding_dtype_preservation():
@@ -526,9 +526,9 @@ def test_rms_norm_variance():
     rms = torch.sqrt(torch.mean(output.float() ** 2, dim=-1))
 
     # 因为 weight=0，所以 RMS 应该接近 1.0
-    assert torch.allclose(
-        rms, torch.ones_like(rms), atol=1e-5
-    ), f"RMS should be close to 1.0, got {rms}"
+    assert torch.allclose(rms, torch.ones_like(rms), atol=1e-5), (
+        f"RMS should be close to 1.0, got {rms}"
+    )
 
 
 def test_rms_norm_weight_effect():
@@ -586,12 +586,12 @@ def test_rms_norm_batch_independence():
     out_batch = rms_norm(x_batch)
 
     # 检查结果是否一致
-    assert torch.allclose(
-        out_batch[0], out1[0], atol=1e-6
-    ), "Batch processing should be independent"
-    assert torch.allclose(
-        out_batch[1], out2[0], atol=1e-6
-    ), "Batch processing should be independent"
+    assert torch.allclose(out_batch[0], out1[0], atol=1e-6), (
+        "Batch processing should be independent"
+    )
+    assert torch.allclose(out_batch[1], out2[0], atol=1e-6), (
+        "Batch processing should be independent"
+    )
 
 
 # ============================================================================

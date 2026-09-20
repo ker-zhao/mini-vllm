@@ -346,8 +346,7 @@ class AsyncEngine:
                 self._pending_requests[request_id] = pending_request
 
                 logger.debug(
-                    f"Request {request_id} added to scheduler "
-                    f"(stream={pending_request.is_stream})"
+                    f"Request {request_id} added to scheduler (stream={pending_request.is_stream})"
                 )
 
             except Empty:

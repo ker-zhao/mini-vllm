@@ -82,9 +82,9 @@ def test_logits_match_simple_text(hf_model, mini_model, tokenizer):
         mini_logits = mini_logits.cpu()
 
     # 比较形状
-    assert (
-        hf_logits.shape == mini_logits.shape
-    ), f"Shape mismatch: HF={hf_logits.shape}, Mini={mini_logits.shape}"
+    assert hf_logits.shape == mini_logits.shape, (
+        f"Shape mismatch: HF={hf_logits.shape}, Mini={mini_logits.shape}"
+    )
 
     # 计算差异
     diff = torch.abs(hf_logits - mini_logits)
@@ -280,14 +280,14 @@ def test_batch_consistency(hf_model, mini_model, tokenizer):
         diff = torch.abs(hf_seq - mini_seq)
         max_diff = diff.max().item()
 
-        print(f"\n文本 {i+1}: {texts[i]}")
+        print(f"\n文本 {i + 1}: {texts[i]}")
         print(f"  有效长度: {seq_len}")
         print(f"  最大差异: {max_diff:.6e}")
 
         max_tol, _ = logits_tolerances(mini_model, hf_logits)
-        assert (
-            max_diff < max_tol
-        ), f"Batch item {i} diff too large: {max_diff:.6e} (tol {max_tol:.1e})"
+        assert max_diff < max_tol, (
+            f"Batch item {i} diff too large: {max_diff:.6e} (tol {max_tol:.1e})"
+        )
 
 
 @pytest.mark.slow
@@ -320,9 +320,9 @@ def test_long_sequence(hf_model, mini_model, tokenizer):
     print(f"平均差异: {mean_diff:.6e}")
 
     max_tol, _ = logits_tolerances(mini_model, hf_logits)
-    assert (
-        max_diff < max_tol
-    ), f"Long sequence max diff too large: {max_diff:.6e} (tol {max_tol:.1e})"
+    assert max_diff < max_tol, (
+        f"Long sequence max diff too large: {max_diff:.6e} (tol {max_tol:.1e})"
+    )
 
 
 if __name__ == "__main__":

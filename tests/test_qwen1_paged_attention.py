@@ -37,9 +37,9 @@ def assert_logits_equivalent(logits_a, logits_b, context: str = ""):
     token 级的一致性由调用方紧随其后的 argmax 断言保证，那是更强、且不受
     浮点精度影响的检查。
     """
-    assert (
-        logits_a.shape == logits_b.shape
-    ), f"{context}shape mismatch: {logits_a.shape} vs {logits_b.shape}"
+    assert logits_a.shape == logits_b.shape, (
+        f"{context}shape mismatch: {logits_a.shape} vs {logits_b.shape}"
+    )
     max_diff = (logits_a - logits_b).abs().max().item()
     scale = logits_a.abs().max().item()
     tol = 2e-2 * scale

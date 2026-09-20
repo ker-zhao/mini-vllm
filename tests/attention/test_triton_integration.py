@@ -178,9 +178,9 @@ class TestBlockManagerIntegration:
 
         # 验证不同层的输出不同（因为输入不同）
         for i in range(num_layers - 1):
-            assert not torch.allclose(
-                outputs[i], outputs[i + 1]
-            ), f"Layer {i} and {i+1} should differ"
+            assert not torch.allclose(outputs[i], outputs[i + 1]), (
+                f"Layer {i} and {i + 1} should differ"
+            )
 
         print("✓ Block reuse across layers test passed")
 

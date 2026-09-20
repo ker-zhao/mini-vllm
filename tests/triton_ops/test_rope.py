@@ -94,9 +94,9 @@ def test_semantics_is_rotate_half_not_interleaved():
         [x_even * c_paired - x_odd * s_paired, x_even * s_paired + x_odd * c_paired], dim=-1
     ).flatten(-2)
 
-    assert not torch.allclose(
-        actual_q, interleaved, rtol=1e-2, atol=1e-2
-    ), "结果与交错语义一致，说明旋转语义被改错了"
+    assert not torch.allclose(actual_q, interleaved, rtol=1e-2, atol=1e-2), (
+        "结果与交错语义一致，说明旋转语义被改错了"
+    )
 
 
 def test_position_ids_are_gathered():

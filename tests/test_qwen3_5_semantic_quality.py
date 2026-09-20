@@ -310,9 +310,9 @@ def test_no_mode_collapse(qwen35_model, tokenizer):
     print(f"\n多样性: {unique_generations}/{num_samples} ({diversity_ratio:.1%})")
 
     # 至少应该有一半不同
-    assert (
-        diversity_ratio >= 0.4
-    ), f"模式崩溃：{num_samples} 次生成中只有 {unique_generations} 个不同（{diversity_ratio:.1%}）"
+    assert diversity_ratio >= 0.4, (
+        f"模式崩溃：{num_samples} 次生成中只有 {unique_generations} 个不同（{diversity_ratio:.1%}）"
+    )
 
 
 @pytest.mark.slow

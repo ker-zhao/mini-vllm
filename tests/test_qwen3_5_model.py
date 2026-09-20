@@ -179,9 +179,9 @@ def test_qwen3_5_mixed_layers():
     # 检查层类型配置
     for idx, layer in enumerate(model.layers):
         expected_type = config.layer_types[idx]
-        assert (
-            layer.block_type == expected_type
-        ), f"Layer {idx} should be {expected_type}, got {layer.block_type}"
+        assert layer.block_type == expected_type, (
+            f"Layer {idx} should be {expected_type}, got {layer.block_type}"
+        )
 
 
 def test_qwen3_5_batch_independence():
@@ -245,9 +245,9 @@ def test_incremental_forward_matches_full_forward():
         logits_full, _ = model(full_ids)
 
     # 最后一个位置的 logits 应一致（RoPE 位置和卷积历史都正确才有此结果）
-    assert torch.allclose(
-        logits_decode[:, -1, :], logits_full[:, -1, :], atol=1e-4
-    ), f"max diff: {(logits_decode[:, -1, :] - logits_full[:, -1, :]).abs().max().item()}"
+    assert torch.allclose(logits_decode[:, -1, :], logits_full[:, -1, :], atol=1e-4), (
+        f"max diff: {(logits_decode[:, -1, :] - logits_full[:, -1, :]).abs().max().item()}"
+    )
 
 
 def test_short_prefill_conv_state_roundtrip():
@@ -269,9 +269,9 @@ def test_short_prefill_conv_state_roundtrip():
         full_ids = torch.cat([input_ids, next_token], dim=1)
         logits_full, _ = model(full_ids)
 
-    assert torch.allclose(
-        logits_decode[:, -1, :], logits_full[:, -1, :], atol=1e-4
-    ), f"max diff: {(logits_decode[:, -1, :] - logits_full[:, -1, :]).abs().max().item()}"
+    assert torch.allclose(logits_decode[:, -1, :], logits_full[:, -1, :], atol=1e-4), (
+        f"max diff: {(logits_decode[:, -1, :] - logits_full[:, -1, :]).abs().max().item()}"
+    )
 
     # 线性注意力层的 cache 应为 (conv_state, recurrent_state)
     linear_cache = past_key_values[0]

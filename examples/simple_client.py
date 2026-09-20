@@ -85,7 +85,7 @@ def batch_completion():
     result = response.json()
 
     for i, choice in enumerate(result["choices"]):
-        print(f"\n{i+1}. {prompts[i]}")
+        print(f"\n{i + 1}. {prompts[i]}")
         print(f"   -> {choice['text']}")
 
 

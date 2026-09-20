@@ -54,7 +54,7 @@ def test_model_loading_via_interface(qwen35_model):
 
     # 检查参数数量
     total_params = sum(p.numel() for p in qwen35_model.parameters())
-    print(f"\n模型参数: {total_params:,} ({total_params/1e6:.1f}M)")
+    print(f"\n模型参数: {total_params:,} ({total_params / 1e6:.1f}M)")
 
     assert total_params > 0, "Model should have parameters"
 
@@ -184,7 +184,7 @@ def test_generation_basic(qwen35_model):
     print("\n生成测试:")
     print(f"  输入长度: {input_ids.shape[1]}")
     print(f"  输出长度: {output_ids.shape[1]}")
-    print(f"  生成的 tokens: {output_ids[0, input_ids.shape[1]:].tolist()}")
+    print(f"  生成的 tokens: {output_ids[0, input_ids.shape[1] :].tolist()}")
 
 
 def test_batch_independence(qwen35_model):

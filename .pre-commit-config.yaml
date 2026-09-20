@@ -1,27 +1,37 @@
 # Pre-commit 配置文件
+#
+# ruff 与 mypy 都用 `repo: local` 直接调用 .venv 里的可执行文件，不用 pre-commit
+# 的隔离环境。原因有两点：
+#
+# 1. 版本/行为一致性。隔离环境会各自装一份工具，与手动执行的 `ruff check .` /
+#    `ruff format .` / `mypy .` 用的是不同实例。ruff 曾经就因此不一致：
+#    hook 里是 0.8.4、venv 里是 0.16.x，同一份代码 hook 通过而
+#    `ruff format --check .` 报 40+ 个文件不合格（新版会格式化 f-string 表达式、
+#    合并拼接的 f-string）。统一成一个实例后这类问题不会再出现。
+# 2. 依赖体积。mypy 的类型解析需要 torch / transformers 等（数 GB），
+#    隔离环境每次调整依赖都要重新下载，而 venv 里本来就装好了。
+#
+# 前提：已按 CLAUDE.md 执行 `source .venv/bin/activate` 并安装 dev 依赖。
 repos:
-  # Ruff - Python 代码检查和格式化
-  - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.8.4
-    hooks:
-      # 运行 Ruff linter
-      - id: ruff
-        args: [--fix]
-      # 运行 Ruff formatter
-      - id: ruff-format
-
-  # mypy - 静态类型检查
-  # 规则全部来自 pyproject.toml 的 [tool.mypy]，这里不再传额外的宽松开关，
-  # 保证 pre-commit 与手动执行的 `mypy .` 结果完全一致。
-  #
-  # 直接复用项目 .venv 里的 mypy，而不是让 pre-commit 另建隔离环境：
-  # 隔离环境需要再装一遍 torch / transformers（数 GB），且 mypy 的类型解析
-  # 依赖这些第三方包（pydantic 还要提供 pydantic.mypy 插件），每次调整
-  # 依赖列表都得重新下载。venv 里本来就装好了全部依赖。
-  #
-  # 前提：已按 CLAUDE.md 执行 `source .venv/bin/activate` 并安装 dev 依赖。
   - repo: local
     hooks:
+      # Ruff linter（--force-exclude 让显式传入的文件也遵守 pyproject 的 exclude）
+      - id: ruff
+        name: ruff
+        entry: .venv/bin/ruff check --force-exclude
+        language: system
+        types_or: [python, pyi, jupyter]
+        args: [--fix]
+        require_serial: true
+      # Ruff formatter
+      - id: ruff-format
+        name: ruff-format
+        entry: .venv/bin/ruff format --force-exclude
+        language: system
+        types_or: [python, pyi, jupyter]
+        require_serial: true
+
+      # mypy - 静态类型检查，规则全部来自 pyproject.toml 的 [tool.mypy]
       - id: mypy
         name: mypy
         entry: .venv/bin/mypy

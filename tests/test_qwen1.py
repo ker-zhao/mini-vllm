@@ -228,9 +228,9 @@ def test_causal_mask_generation(qwen1_model):
     for i in range(seq_length):
         for j in range(seq_length):
             if j > i:
-                assert mask_2d[i, j] == float(
-                    "-inf"
-                ), f"Upper triangle should be -inf at ({i}, {j})"
+                assert mask_2d[i, j] == float("-inf"), (
+                    f"Upper triangle should be -inf at ({i}, {j})"
+                )
             else:
                 assert mask_2d[i, j] == 0, f"Lower triangle should be 0 at ({i}, {j})"
 

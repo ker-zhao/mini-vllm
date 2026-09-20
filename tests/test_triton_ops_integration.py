@@ -150,9 +150,7 @@ class TestTritonOpsEquivalence:
                 tokens[label] = current[0, len(prompt_ids) :].tolist()
 
             assert tokens["triton"] == tokens["torch"], (
-                f"{text!r} 生成不一致:\n"
-                f"  triton: {tokens['triton']}\n"
-                f"  torch : {tokens['torch']}"
+                f"{text!r} 生成不一致:\n  triton: {tokens['triton']}\n  torch : {tokens['torch']}"
             )
 
 
@@ -187,7 +185,7 @@ class TestTritonOpsFp32Exactness:
                 rel = diff.max().item() / max(torch_logits.abs().max().item(), 1e-6)
 
                 assert rel < 1e-4, (
-                    f"fp32 下 {text!r} 的相对差异过大: {rel:.3e} " f"(max={diff.max().item():.3e})"
+                    f"fp32 下 {text!r} 的相对差异过大: {rel:.3e} (max={diff.max().item():.3e})"
                 )
         finally:
             del model

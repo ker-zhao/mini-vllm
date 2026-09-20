@@ -79,7 +79,7 @@ def example_batch_generation(engine, tokenizer):
     total_tokens = 0
     for i, (prompt, sequence) in enumerate(zip(prompts, sequences, strict=False)):
         output = tokenizer.decode(sequence.generated_token_ids)
-        print(f"\n[{i+1}] Prompt: {prompt}")
+        print(f"\n[{i + 1}] Prompt: {prompt}")
         print(f"    Output: {output}")
         print(f"    Tokens: {sequence.num_generated_tokens}")
         total_tokens += sequence.num_generated_tokens
