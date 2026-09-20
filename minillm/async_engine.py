@@ -46,6 +46,27 @@ class PendingRequest:
     is_stream: bool = False
     submitted_time: float = field(default_factory=time.time)
 
+    # `is_stream` 决定 result_queue / result_future 中哪一个被初始化，
+    # 下面的方法把这一不变式集中到一处，避免每个调用点各自判空。
+
+    def put_stream(self, item: object) -> None:
+        """流式请求：向结果队列投递一项（token、StreamEnd 或异常）"""
+        if self.result_queue is None:
+            raise RuntimeError("result_queue is not initialized (not a stream request)")
+        self.result_queue.put(item)
+
+    def set_future_result(self, sequence: Sequence) -> None:
+        """非流式请求：设置结果"""
+        if self.result_future is None:
+            raise RuntimeError("result_future is not initialized (not a non-stream request)")
+        self.result_future.set_result(sequence)
+
+    def set_future_exception(self, error: BaseException) -> None:
+        """非流式请求：设置失败的异常"""
+        if self.result_future is None:
+            raise RuntimeError("result_future is not initialized (not a non-stream request)")
+        self.result_future.set_exception(error)
+
 
 @dataclass(frozen=True)
 class StreamEnd:
@@ -432,7 +453,7 @@ class AsyncEngine:
 
             # 放入结果队列
             try:
-                pending.result_queue.put((token_id, logprob))
+                pending.put_stream((token_id, logprob))
             except Exception as e:
                 logger.error(f"Error putting token to result queue for {request_id}: {e}")
 
@@ -454,7 +475,7 @@ class AsyncEngine:
         if pending.is_stream:
             # 流式请求：发送带完成原因的结束标记
             try:
-                pending.result_queue.put(
+                pending.put_stream(
                     StreamEnd(
                         finish_reason=seq.finish_reason,
                         num_generated_tokens=seq.num_generated_tokens,
@@ -467,7 +488,7 @@ class AsyncEngine:
         else:
             # 非流式请求：设置 Future 结果
             try:
-                pending.result_future.set_result(seq)
+                pending.set_future_result(seq)
                 logger.debug(f"Non-stream request {request_id} completed in {elapsed:.2f}s")
             except Exception as e:
                 logger.error(f"Error setting future result for {request_id}: {e}")
@@ -481,11 +502,11 @@ class AsyncEngine:
         for _request_id, pending in list(self._pending_requests.items()):
             if pending.is_stream:
                 with contextlib.suppress(Exception):
-                    pending.result_queue.put(error)
-                    pending.result_queue.put(StreamEnd())
+                    pending.put_stream(error)
+                    pending.put_stream(StreamEnd())
             else:
                 with contextlib.suppress(Exception):
-                    pending.result_future.set_exception(error)
+                    pending.set_future_exception(error)
 
         self._pending_requests.clear()
         logger.warning(f"Failed all pending requests due to: {error}")
@@ -500,11 +521,11 @@ class AsyncEngine:
         for _request_id, pending in self._pending_requests.items():
             if pending.is_stream:
                 with contextlib.suppress(Exception):
-                    pending.result_queue.put(error)
-                    pending.result_queue.put(StreamEnd())
+                    pending.put_stream(error)
+                    pending.put_stream(StreamEnd())
             else:
                 with contextlib.suppress(Exception):
-                    pending.result_future.set_exception(error)
+                    pending.set_future_exception(error)
 
         count = len(self._pending_requests)
         self._pending_requests.clear()

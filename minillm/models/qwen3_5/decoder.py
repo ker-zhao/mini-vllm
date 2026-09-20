@@ -80,6 +80,8 @@ class Qwen3_5DecoderLayer(nn.Module):
             # 检测是否使用 Paged Attention
             if block_tables is not None:
                 # Paged Attention: past_key_value 是 (key_cache, value_cache) 物理缓存
+                if past_key_value is None:
+                    raise ValueError("Paged attention requires (key_cache, value_cache) cache")
                 key_cache, value_cache = past_key_value
                 hidden_states, new_kv_cache = self.self_attn(
                     hidden_states,

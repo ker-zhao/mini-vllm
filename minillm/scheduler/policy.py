@@ -1,9 +1,9 @@
 """Scheduling policies for request ordering."""
 
-from enum import Enum
+from enum import StrEnum
 
 
-class SchedulingPolicy(str, Enum):
+class SchedulingPolicy(StrEnum):
     """调度策略枚举"""
 
     FCFS = "fcfs"  # First-Come-First-Served

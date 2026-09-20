@@ -156,7 +156,8 @@ def torch_chunk_gated_delta_rule(
     value = attn @ v_beta
     k_cumdecay = attn @ (k_beta * g.exp().unsqueeze(-1))
 
-    # 初始化递归状态
+    # 初始化递归状态（output_final_state=False 时会在函数末尾置回 None）
+    last_recurrent_state: torch.Tensor | None
     if initial_state is None:
         last_recurrent_state = torch.zeros(
             batch_size, num_heads, k_head_dim, v_head_dim, dtype=value.dtype, device=value.device
@@ -361,4 +362,7 @@ class Qwen3_5GatedDeltaNet(nn.Module):
         # 输出投影
         output = self.out_proj(core_attn_out)
 
+        # output_final_state=True，因此最终状态一定存在
+        if last_recurrent_state is None:
+            raise RuntimeError("Gated Delta Rule did not return a final recurrent state")
         return output, (new_conv_state, last_recurrent_state)

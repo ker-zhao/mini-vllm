@@ -1,10 +1,10 @@
 from abc import ABC, abstractmethod
 
 import torch
-import torch.nn as nn
 
 from ..config.model_config import ModelConfig
 from ..models import get_config_class, get_model_class
+from ..models.base_model import BaseModel
 from ..utils.dtype_utils import resolve_dtype
 from ..utils.logger import init_logger
 from ..utils.path_utils import resolve_model_path, validate_model_directory
@@ -35,7 +35,7 @@ class BaseModelLoader(ABC):
 
     def load_model(
         self, model_path: str, device: str = "cuda", dtype: torch.dtype | None = None
-    ) -> nn.Module:
+    ) -> BaseModel:
         """
         完整的模型加载流程
 
@@ -105,7 +105,7 @@ class BaseModelLoader(ABC):
         logger.info("Model loading complete")
         return model
 
-    def _initialize_model(self, model_config) -> nn.Module:
+    def _initialize_model(self, model_config) -> BaseModel:
         """初始化模型结构"""
         # 获取架构名称（支持不同的配置类）
         if hasattr(model_config, "architecture"):
@@ -143,7 +143,7 @@ class BaseModelLoader(ABC):
         return resolve_dtype(dtype, fallback_from=model_config)
 
     @abstractmethod
-    def load_weights(self, model: nn.Module, model_config: ModelConfig) -> None:
+    def load_weights(self, model: BaseModel, model_config: ModelConfig) -> None:
         """
         加载权重到模型（子类实现）
 

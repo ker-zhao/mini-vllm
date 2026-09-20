@@ -10,23 +10,27 @@ repos:
       # 运行 Ruff formatter
       - id: ruff-format
 
-  # mypy - 静态类型检查 (宽松模式，适合 PyTorch 项目)
-  - repo: https://github.com/pre-commit/mirrors-mypy
-    rev: v1.13.0
+  # mypy - 静态类型检查
+  # 规则全部来自 pyproject.toml 的 [tool.mypy]，这里不再传额外的宽松开关，
+  # 保证 pre-commit 与手动执行的 `mypy .` 结果完全一致。
+  #
+  # 直接复用项目 .venv 里的 mypy，而不是让 pre-commit 另建隔离环境：
+  # 隔离环境需要再装一遍 torch / transformers（数 GB），且 mypy 的类型解析
+  # 依赖这些第三方包（pydantic 还要提供 pydantic.mypy 插件），每次调整
+  # 依赖列表都得重新下载。venv 里本来就装好了全部依赖。
+  #
+  # 前提：已按 CLAUDE.md 执行 `source .venv/bin/activate` 并安装 dev 依赖。
+  - repo: local
     hooks:
       - id: mypy
-        additional_dependencies:
-          - torch>=2.0.0
-          - safetensors>=0.4.0
-        args:
-          - --ignore-missing-imports
-          - --no-strict-optional
-          - --allow-untyped-calls
-          - --allow-untyped-defs
-          - --no-warn-return-any
-          - --disable-error-code=index
-          - --disable-error-code=operator
-          - --disable-error-code=override
+        name: mypy
+        entry: .venv/bin/mypy
+        language: system
+        types: [python]
+        # 忽略传入的文件列表，直接检查整个项目（等价于手动运行 `mypy .`）
+        pass_filenames: false
+        args: ["."]
+        require_serial: true
 
   # 基础代码质量检查
   - repo: https://github.com/pre-commit/pre-commit-hooks

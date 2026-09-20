@@ -50,7 +50,7 @@ def read_kv_from_cache(
     value_list = []
 
     for block_idx in range(num_blocks_needed):
-        physical_block_id = block_table[block_idx].item()
+        physical_block_id = int(block_table[block_idx].item())
 
         # 当前 block 的有效 token 数
         block_start = block_idx * block_size

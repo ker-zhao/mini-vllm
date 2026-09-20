@@ -1,6 +1,6 @@
 """Scheduler output data structures."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass
@@ -37,14 +37,8 @@ class SchedulerOutput:
     scheduled_requests: list[ScheduledRequest]
     num_prefill_tokens: int = 0
     num_decode_tokens: int = 0
-    ignored_requests: list[str] = None
-    finished_request_ids: list[str] = None
-
-    def __post_init__(self):
-        if self.ignored_requests is None:
-            self.ignored_requests = []
-        if self.finished_request_ids is None:
-            self.finished_request_ids = []
+    ignored_requests: list[str] = field(default_factory=list)
+    finished_request_ids: list[str] = field(default_factory=list)
 
     @property
     def num_scheduled_requests(self) -> int:

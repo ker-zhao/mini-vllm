@@ -116,6 +116,7 @@ class Scheduler:
             # 如果启用 Paged Attention，检查是否需要新的 block
             if (
                 self.config.enable_paged_attention
+                and self.block_manager is not None
                 and sequence.block_table is not None
                 and sequence.block_table.is_last_block_full()
             ):
@@ -169,7 +170,7 @@ class Scheduler:
                 break
 
             # 如果启用 Paged Attention，检查 block 可用性
-            if self.config.enable_paged_attention:
+            if self.config.enable_paged_attention and self.block_manager is not None:
                 # 计算需要的 block 数量
                 num_blocks_needed = (
                     num_prompt_tokens + self.config.block_size - 1
@@ -189,6 +190,10 @@ class Scheduler:
             request = self.waiting.popleft()
             request.status = RequestStatus.RUNNING
 
+            # 进入调度的请求必然已经过 tokenize（见 InferenceService 的参数校验）
+            if request.prompt_token_ids is None:
+                raise ValueError(f"Request {request.request_id} has no prompt_token_ids")
+
             logger.debug(
                 f"[Scheduler.schedule] Scheduling request {request.request_id} "
                 f"(prefill, {num_prompt_tokens} tokens)"
@@ -203,7 +208,7 @@ class Scheduler:
             )
 
             # 如果启用 Paged Attention，分配 blocks
-            if self.config.enable_paged_attention:
+            if self.config.enable_paged_attention and self.block_manager is not None:
                 num_blocks_needed = (
                     num_prompt_tokens + self.config.block_size - 1
                 ) // self.config.block_size
@@ -303,13 +308,18 @@ class Scheduler:
                 sequence.past_key_values = model_runner_output.kv_caches[request_id]
 
             # 检查停止条件（命中 stop 序列时 stop_token_len 已在其中记录）
-            if self._check_finished(request, sequence, token_id):
-                sequence.mark_finished(sequence.finish_reason)
+            finish_reason = self._get_finish_reason(request, sequence, token_id)
+            if finish_reason is not None:
+                sequence.mark_finished(finish_reason)
                 request.status = RequestStatus.FINISHED
                 finished_sequences.append(sequence)
 
                 # 释放 blocks（如果启用 Paged Attention）
-                if self.config.enable_paged_attention and sequence.block_table is not None:
+                if (
+                    self.config.enable_paged_attention
+                    and self.block_manager is not None
+                    and sequence.block_table is not None
+                ):
                     self.block_manager.free(sequence.block_table.block_ids)
 
                 # 从 running 移到 finished
@@ -318,11 +328,11 @@ class Scheduler:
 
         return finished_sequences
 
-    def _check_finished(
+    def _get_finish_reason(
         self, request: GenerationRequest, sequence: Sequence, token_id: int
-    ) -> bool:
+    ) -> str | None:
         """
-        检查序列是否应该停止
+        判断序列是否应该停止，并返回停止原因
 
         Args:
             request: 生成请求
@@ -330,31 +340,27 @@ class Scheduler:
             token_id: 最新生成的 token
 
         Returns:
-            是否应该停止
+            停止原因（eos/stop_token/max_tokens/length）；None 表示继续生成
         """
         # 1. 检查是否遇到模型的 EOS token（最优先，这是模型自然结束的标志）
         if self.config.eos_token_id is not None and token_id == self.config.eos_token_id:
-            sequence.finish_reason = "eos"
-            return True
+            return "eos"
 
         # 2. 检查是否遇到用户自定义的停止序列（尾部 token 序列匹配）
         stop_len = request.matched_stop_length(sequence.generated_token_ids)
         if stop_len:
             sequence.mark_stop_sequence(stop_len)
-            sequence.finish_reason = "stop_token"
-            return True
+            return "stop_token"
 
         # 3. 检查是否达到最大生成长度
         if sequence.num_generated_tokens >= request.max_tokens:
-            sequence.finish_reason = "max_tokens"
-            return True
+            return "max_tokens"
 
         # 4. 检查是否超过模型最大长度
         if sequence.num_total_tokens >= self.config.max_model_len:
-            sequence.finish_reason = "length"
-            return True
+            return "length"
 
-        return False
+        return None
 
     def get_sequence(self, request_id: str) -> Sequence | None:
         """获取序列（从 running 或 finished）"""
@@ -390,7 +396,11 @@ class Scheduler:
             sequence.mark_finished("aborted")
 
             # 释放 blocks（如果启用 Paged Attention）
-            if self.config.enable_paged_attention and sequence.block_table is not None:
+            if (
+                self.config.enable_paged_attention
+                and self.block_manager is not None
+                and sequence.block_table is not None
+            ):
                 self.block_manager.free(sequence.block_table.block_ids)
 
             del self.running[request_id]

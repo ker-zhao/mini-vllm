@@ -1,6 +1,5 @@
-import torch.nn as nn
-
 from ..config.model_config import ModelConfig
+from ..models.base_model import BaseModel
 from ..utils.logger import init_logger
 from .base_loader import BaseModelLoader
 from .exceptions import WeightLoadingError
@@ -12,7 +11,7 @@ logger = init_logger(__name__)
 class DefaultModelLoader(BaseModelLoader):
     """默认模型加载器：支持SafeTensors和PyTorch格式"""
 
-    def load_weights(self, model: nn.Module, model_config: ModelConfig) -> None:
+    def load_weights(self, model: BaseModel, model_config: ModelConfig) -> None:
         """加载权重"""
         # 1. 查找权重文件
         weight_files, format_type = find_weight_files(model_config.model_path)
@@ -42,7 +41,7 @@ class DefaultModelLoader(BaseModelLoader):
         logger.info(f"Successfully loaded {len(loaded_params)} parameters")
 
     def _validate_weights(
-        self, model: nn.Module, loaded_params: set[str], hf_provided_weights: set[str]
+        self, model: BaseModel, loaded_params: set[str], hf_provided_weights: set[str]
     ) -> None:
         """
         验证权重加载的完整性
@@ -79,17 +78,21 @@ class DefaultModelLoader(BaseModelLoader):
             )
 
         # 检查2: HF提供了哪些权重我们没用上（这是关键检查！）
-        # 需要通过模型的映射函数来判断
+        # 需要通过模型的映射函数来判断；没有实现该函数的模型跳过此检查
         unused_hf_weights = set()
 
-        for hf_name in hf_provided_weights:
-            # 尝试通过模型的映射函数获取对应的参数名
-            try:
-                our_name = model._map_weight_name(hf_name)
+        map_weight_name = getattr(model, "_map_weight_name", None)
+
+        if map_weight_name is None:
+            logger.debug(
+                f"{type(model).__name__} has no _map_weight_name, skipping unused-weight check"
+            )
+        else:
+            for hf_name in hf_provided_weights:
+                our_name = map_weight_name(hf_name)
 
                 # 如果映射返回None，说明这个权重被模型主动跳过（比如不需要的权重）
                 if our_name is None:
-                    # 报错
                     logger.debug(
                         f"HF weight {hf_name} is not used by the model. "
                         f"This might indicate a mapping issue or missing parameters in model definition."
@@ -98,11 +101,6 @@ class DefaultModelLoader(BaseModelLoader):
                 # 如果映射后的名称不在已加载列表中，说明有问题
                 if our_name not in loaded_params:
                     unused_hf_weights.add(hf_name)
-
-            except Exception as e:
-                # 如果模型没有_map_weight_name方法，跳过这个检查
-                logger.debug(f"Cannot check mapping for {hf_name}: {e}")
-                break
 
         # 报告未使用的HF权重（警告级别，因为可能是有意跳过的）
         if unused_hf_weights:

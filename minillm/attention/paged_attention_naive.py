@@ -33,10 +33,10 @@ def _write_kv_to_cache_naive(
     batch_size = block_tables.shape[0]
 
     for seq_idx in range(batch_size):
-        seq_start = cu_seqlens[seq_idx].item()
-        seq_end = cu_seqlens[seq_idx + 1].item()
-        seq_len = int(seq_end - seq_start)
-        context_len = context_lens[seq_idx].item()
+        seq_start = int(cu_seqlens[seq_idx].item())
+        seq_end = int(cu_seqlens[seq_idx + 1].item())
+        seq_len = seq_end - seq_start
+        context_len = int(context_lens[seq_idx].item())
 
         # 处理当前序列的所有 tokens
         for i in range(seq_len):
@@ -48,7 +48,7 @@ def _write_kv_to_cache_naive(
             offset_in_block = position % block_size
 
             # 通过 block_tables 获取物理块号
-            physical_block = block_tables[seq_idx, logical_block].item()
+            physical_block = int(block_tables[seq_idx, logical_block].item())
 
             # 写入 K 和 V
             key_cache[physical_block, offset_in_block] = key[token_idx]

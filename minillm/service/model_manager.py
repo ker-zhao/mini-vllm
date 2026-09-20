@@ -125,7 +125,7 @@ class ModelManager:
         Returns:
             包含模型信息的字典
         """
-        if not self.is_loaded:
+        if self._model is None or self._tokenizer is None:
             return {
                 "loaded": False,
                 "model_path": str(self.model_path),
@@ -151,7 +151,7 @@ class ModelManager:
         Returns:
             健康状态字典
         """
-        if not self.is_loaded:
+        if self._model is None or self._tokenizer is None:
             return {
                 "status": "unhealthy",
                 "reason": "Model not loaded",

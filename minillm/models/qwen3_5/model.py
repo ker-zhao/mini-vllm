@@ -1,4 +1,5 @@
 from collections.abc import Generator
+from typing import Any
 
 import torch
 import torch.nn as nn
@@ -124,7 +125,7 @@ class Qwen3_5Model(nn.Module):
                 attention_mask = make_causal_mask(seq_len, total_length, device=input_ids.device)
 
         # 通过所有层（use_cache 只控制是否收集 cache，层内始终计算新的 cache）
-        new_past_key_values: PastKeyValues | None = [] if use_cache else None
+        new_past_key_values: PastKeyValues = []
         for layer_idx, decoder_layer in enumerate(self.layers):
             # 获取该层的 KV cache
             layer_kv_cache = past_key_values[layer_idx] if past_key_values is not None else None
@@ -141,12 +142,16 @@ class Qwen3_5Model(nn.Module):
             )
 
             if use_cache:
+                if new_kv_cache is None:
+                    raise RuntimeError(
+                        f"Layer {layer_idx} returned no KV cache with use_cache=True"
+                    )
                 new_past_key_values.append(new_kv_cache)
 
         # 最终 LayerNorm
         hidden_states = self.norm(hidden_states)
 
-        return hidden_states, new_past_key_values
+        return hidden_states, new_past_key_values if use_cache else None
 
 
 class Qwen3_5ForCausalLM(BaseModel):
@@ -204,7 +209,7 @@ class Qwen3_5ForCausalLM(BaseModel):
     def _get_parameter_by_name(self, name: str) -> nn.Parameter:
         """根据名称获取参数"""
         parts = name.split(".")
-        obj = self
+        obj: Any = self
         for part in parts:
             obj = obj[int(part)] if part.isdigit() else getattr(obj, part)
         return obj  # type: ignore[return-value]

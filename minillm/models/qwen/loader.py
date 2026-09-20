@@ -1,4 +1,5 @@
 from collections.abc import Generator
+from typing import Any
 
 import torch
 import torch.nn as nn
@@ -113,7 +114,7 @@ def get_parameter_by_name(model: nn.Module, name: str) -> nn.Parameter:
     """
     parts = name.split(".")
 
-    obj = model
+    obj: Any = model
     for part in parts:
         obj = obj[int(part)] if part.isdigit() else getattr(obj, part)
 

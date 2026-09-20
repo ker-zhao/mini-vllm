@@ -1,6 +1,6 @@
 """Model runner output data structures."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from minillm.models.base_model import PastKeyValues
 
@@ -22,11 +22,7 @@ class ModelRunnerOutput:
 
     sampled_token_ids: dict[str, int]
     logprobs: dict[str, float]
-    kv_caches: dict[str, PastKeyValues] | None = None
-
-    def __post_init__(self):
-        if self.kv_caches is None:
-            self.kv_caches = {}
+    kv_caches: dict[str, PastKeyValues] = field(default_factory=dict)
 
     @property
     def num_requests(self) -> int:

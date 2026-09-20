@@ -33,6 +33,21 @@ class BaseModel(nn.Module, ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def forward(self, input_ids: torch.Tensor, **kwargs) -> torch.Tensor:
-        """前向传播（子类必须实现）"""
+    def forward(
+        self,
+        input_ids: torch.Tensor,
+        attention_mask: torch.Tensor | None = None,
+        past_key_values: PastKeyValues | None = None,
+        use_cache: bool = False,
+        block_tables: torch.Tensor | None = None,
+        context_lens: torch.Tensor | None = None,
+        cu_seqlens: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, PastKeyValues | None]:
+        """前向传播（子类必须实现）
+
+        子类可以在这些参数之外追加自己的关键字参数（如 Qwen3.5 的 position_ids）。
+
+        Returns:
+            (logits, new_past_key_values)
+        """
         raise NotImplementedError

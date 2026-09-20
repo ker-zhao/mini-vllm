@@ -1,7 +1,7 @@
-import torch.nn as nn
+from minillm.models.base_model import BaseModel
 
 # 全局注册表
-_MODEL_REGISTRY: dict[str, type[nn.Module]] = {}
+_MODEL_REGISTRY: dict[str, type[BaseModel]] = {}
 _CONFIG_REGISTRY: dict[str, type] = {}
 
 
@@ -15,7 +15,7 @@ def register_model(architecture: str, config_class: type | None = None):
             ...
     """
 
-    def decorator(model_class: type[nn.Module]) -> type[nn.Module]:
+    def decorator(model_class: type[BaseModel]) -> type[BaseModel]:
         if architecture in _MODEL_REGISTRY:
             raise ValueError(f"Architecture '{architecture}' already registered")
 
@@ -30,7 +30,7 @@ def register_model(architecture: str, config_class: type | None = None):
     return decorator
 
 
-def get_model_class(architecture: str) -> type[nn.Module]:
+def get_model_class(architecture: str) -> type[BaseModel]:
     """根据架构名获取模型类"""
     if architecture not in _MODEL_REGISTRY:
         raise ValueError(

@@ -6,7 +6,7 @@ import torch.nn as nn
 from minillm.config.model_config import ModelConfig
 from minillm.layers.attention_utils import make_causal_mask
 from minillm.layers.rms_norm import RMSNorm
-from minillm.models.base_model import BaseModel
+from minillm.models.base_model import BaseModel, PastKeyValues
 from minillm.models.qwen.decoder import QwenDecoderLayer
 from minillm.utils.logger import init_logger
 
@@ -96,8 +96,8 @@ class QWenLMHeadModel(BaseModel):
                 # 合并到 causal_mask
                 causal_mask = causal_mask + attention_mask
 
-        # 5. 通过所有层
-        new_past_key_values = [] if use_cache else None
+        # 5. 通过所有层（use_cache 只控制是否收集 cache，层内始终计算新的 cache）
+        new_past_key_values: PastKeyValues = []
         for layer_idx, layer in enumerate(self.layers):
             layer_past = past_key_values[layer_idx] if past_key_values is not None else None
 
@@ -120,6 +120,10 @@ class QWenLMHeadModel(BaseModel):
                 )
 
             if use_cache:
+                if new_layer_past is None:
+                    raise RuntimeError(
+                        f"Layer {layer_idx} returned no KV cache with use_cache=True"
+                    )
                 new_past_key_values.append(new_layer_past)
 
         # 6. 最后的 LayerNorm
@@ -128,7 +132,7 @@ class QWenLMHeadModel(BaseModel):
         # 7. LM head
         logits = self.lm_head(hidden_states)
 
-        return logits, new_past_key_values
+        return logits, new_past_key_values if use_cache else None
 
     def load_weights(
         self, weights_iterator: Generator[tuple[str, torch.Tensor], None, None]

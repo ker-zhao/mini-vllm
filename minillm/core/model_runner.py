@@ -182,6 +182,11 @@ class ModelRunner:
             request_id = scheduled_req.request_id
             sequence = self.running_sequences[request_id]
 
+            # Paged Attention 模式下调度器保证序列已分配 block table
+            block_table = sequence.block_table
+            if block_table is None:
+                raise RuntimeError(f"Sequence {request_id} has no block table (paged attention)")
+
             # 准备 input_ids
             if sequence.is_prefill:
                 # Prefill: 使用完整 prompt
@@ -198,13 +203,12 @@ class ModelRunner:
                 last_token_id = sequence.generated_token_ids[-1]
                 input_ids = torch.tensor([last_token_id], dtype=torch.long, device=self.device)
                 # Decode 阶段：context_len 为已填充的 token 数（包括 prompt + 已生成的 tokens）
-                context_len = sequence.block_table.num_filled_tokens
+                context_len = block_table.num_filled_tokens
 
             batch_input_ids_list.append(input_ids)
             num_tokens_per_seq.append(len(input_ids))
 
             # 准备 block_table
-            block_table = sequence.block_table
             block_tables_list.append(block_table.block_ids)
 
             # 准备 context_len

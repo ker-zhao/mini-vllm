@@ -3,12 +3,12 @@
 import time
 import uuid
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 
 import torch
 
 
-class RequestStatus(str, Enum):
+class RequestStatus(StrEnum):
     """请求状态"""
 
     WAITING = "waiting"  # 等待调度

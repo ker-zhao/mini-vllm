@@ -1,3 +1,5 @@
+from collections.abc import Callable
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -6,7 +8,7 @@ from minillm.triton_ops import swiglu as _triton_swiglu
 from minillm.triton_ops.switch import use_triton_ops
 
 # 激活函数映射
-ACT2FN = {
+ACT2FN: dict[str, Callable[[torch.Tensor], torch.Tensor]] = {
     "silu": F.silu,
     "gelu": F.gelu,
     "relu": F.relu,
@@ -49,7 +51,7 @@ class SwiGLU_MLP(nn.Module):
         # 激活函数
         if hidden_act not in ACT2FN:
             raise ValueError(
-                f"Unsupported activation: {hidden_act}. " f"Supported: {list(ACT2FN.keys())}"
+                f"Unsupported activation: {hidden_act}. Supported: {list(ACT2FN.keys())}"
             )
         self.act_fn = ACT2FN[hidden_act]
 

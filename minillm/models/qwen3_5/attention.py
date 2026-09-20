@@ -109,15 +109,13 @@ class Qwen3_5Attention(nn.Module):
                 new_past_key_value: (key_states, value_states) 用于下次生成 (传统方式)
         """
         # 检测是否使用 Paged Attention
-        use_paged_attention = (
+        if (
             block_tables is not None
             and context_lens is not None
             and cu_seqlens is not None
             and key_cache is not None
             and value_cache is not None
-        )
-
-        if use_paged_attention:
+        ):
             return self._forward_paged_attention(
                 hidden_states,
                 position_embeddings,
