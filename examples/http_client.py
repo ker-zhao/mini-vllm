@@ -1,7 +1,17 @@
+import httpx
 import openai
 
 # 配置客户端
-client = openai.OpenAI(base_url="http://localhost:8000/v1", api_key="dummy")
+#
+# trust_env=False：httpx 默认会读取 HTTP_PROXY / ALL_PROXY 等环境变量，把对
+# localhost:8000 的请求也发给本机代理（常见于 Clash 之类的 7892 端口），
+# 表现为 openai.InternalServerError: Error code: 502。这里显式关掉；
+# 另一种等价做法是给 shell 设 NO_PROXY=localhost,127.0.0.1。
+client = openai.OpenAI(
+    base_url="http://localhost:8000/v1",
+    api_key="dummy",
+    http_client=httpx.Client(trust_env=False),
+)
 
 # # Chat Completion
 # response = client.chat.completions.create(
