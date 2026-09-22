@@ -24,7 +24,7 @@
   - 流式响应模型
 
 - [x] **API Routes** (`minillm/server/routes.py`)
-  - `/v1/chat/completions` - Chat API
+  - `/v1/chat/completions` - Chat API（当前停用：返回 501，待修复后开放）
   - `/v1/completions` - 补全 API
   - `/v1/models` - 模型列表
   - `/health` - 健康检查

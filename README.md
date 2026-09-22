@@ -211,7 +211,7 @@ minillm serve --model /path/to/model --tp-size 2 --device cuda:0 --tp-backend gl
 
 ## 🌐 API 端点
 
-- `POST /v1/chat/completions` - Chat API（OpenAI 兼容）
+- `POST /v1/chat/completions` - Chat API（OpenAI 兼容，**当前停用**：返回 501，待修复后开放）
 - `POST /v1/completions` - 文本补全 API
 - `GET /v1/models` - 获取可用模型列表
 - `GET /health` - 健康检查

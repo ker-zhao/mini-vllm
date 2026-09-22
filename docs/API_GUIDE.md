@@ -34,9 +34,14 @@ minillm serve \
 
 ## API 端点
 
-### Chat Completions (推荐)
+### Chat Completions（当前停用）
+
+> **当前停用**：`/v1/chat/completions`（含 `stream=true`）存在已知问题，已整体下线，
+> 请求会直接返回 `501`；恢复方式见 `minillm/server/routes.py` 的 `ENABLE_CHAT_API`。
+> 停用期间请使用下面的 Completions 接口。
 
 ```bash
+# 待接口恢复后再使用
 curl http://localhost:8000/v1/chat/completions \
   -H "Content-Type: application/json" \
   -d '{
@@ -66,15 +71,17 @@ curl http://localhost:8000/v1/completions \
 ### 流式输出
 
 ```bash
-curl http://localhost:8000/v1/chat/completions \
+curl http://localhost:8000/v1/completions \
   -H "Content-Type: application/json" \
   -d '{
     "model": "qwen-1.8B",
-    "messages": [{"role": "user", "content": "Write a story"}],
+    "prompt": "Write a story",
     "stream": true,
     "max_tokens": 200
   }'
 ```
+
+> chat 的流式输出（`/v1/chat/completions` + `stream=true`）随 chat 接口一起停用中。
 
 ## Python SDK 使用
 
@@ -88,30 +95,27 @@ client = openai.OpenAI(
     api_key="dummy"  # 任意值
 )
 
-# Chat Completion
-response = client.chat.completions.create(
+# Completion（chat 接口停用中，改用 completions）
+response = client.completions.create(
     model="qwen-1.8B",
-    messages=[
-        {"role": "system", "content": "You are a helpful assistant."},
-        {"role": "user", "content": "What is the capital of France?"}
-    ],
+    prompt="The capital of France is",
     max_tokens=100,
     temperature=0.7
 )
 
-print(response.choices[0].message.content)
+print(response.choices[0].text)
 
 # 流式输出
-stream = client.chat.completions.create(
+stream = client.completions.create(
     model="qwen-1.8B",
-    messages=[{"role": "user", "content": "Tell me a story"}],
+    prompt="Tell me a story",
     stream=True,
     max_tokens=200
 )
 
 for chunk in stream:
-    if chunk.choices[0].delta.content:
-        print(chunk.choices[0].delta.content, end="")
+    if chunk.choices[0].text:
+        print(chunk.choices[0].text, end="")
 ```
 
 ### 使用 requests
@@ -120,13 +124,11 @@ for chunk in stream:
 import requests
 import json
 
-url = "http://localhost:8000/v1/chat/completions"
+url = "http://localhost:8000/v1/completions"
 
 data = {
     "model": "qwen-1.8B",
-    "messages": [
-        {"role": "user", "content": "Hello!"}
-    ],
+    "prompt": "Hello!",
     "max_tokens": 100,
     "temperature": 0.7,
     "stream": False
@@ -135,7 +137,7 @@ data = {
 response = requests.post(url, json=data)
 result = response.json()
 
-print(result["choices"][0]["message"]["content"])
+print(result["choices"][0]["text"])
 ```
 
 ## 参数说明
@@ -159,7 +161,7 @@ print(result["choices"][0]["message"]["content"])
 - **命中的停止文本不会出现在输出里**（流式与非流式一致）
 - 流式为保证不泄漏停止文本，会最多延迟 `max_stop_len` 个 token
 
-### Chat Completions 特有参数
+### Chat Completions 特有参数（接口当前停用）
 
 | 参数 | 类型 | 默认值 | 说明 |
 |------|------|--------|------|
@@ -281,7 +283,7 @@ minillm serve --model /path/to/model --device cpu
 ## 兼容性
 
 miniLLM API 与 OpenAI API 兼容，支持：
-- ✅ Chat Completions API
+- ⏸️ Chat Completions API（当前停用，待修复后开放）
 - ✅ Completions API
 - ✅ Models API
 - ✅ 流式输出 (SSE)

@@ -209,7 +209,10 @@ def test_stream_consistency():
 
 
 def test_chat_api():
-    """测试 Chat API"""
+    """测试 Chat API
+
+    注意：chat 接口当前整体停用（返回 501），待修复后再启用。
+    """
     client = openai.OpenAI(
         base_url=f"{API_BASE_URL}/v1",
         api_key="dummy",
@@ -291,8 +294,8 @@ def main():
     # 4. 测试流式输出
     test_stream_consistency()
 
-    # 5. 测试 Chat API
-    test_chat_api()
+    # 5. 测试 Chat API（chat 接口当前停用，见 minillm/server/routes.py 的 ENABLE_CHAT_API）
+    # test_chat_api()
 
     # 6. 打印摘要
     print_summary(results)

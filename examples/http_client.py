@@ -13,7 +13,7 @@ client = openai.OpenAI(
     http_client=httpx.Client(trust_env=False),
 )
 
-# # Chat Completion
+# # Chat Completion（当前停用：/v1/chat/completions 返回 501，待修复后再启用）
 # response = client.chat.completions.create(
 #     model="qwen",
 #     messages=[
@@ -27,7 +27,7 @@ client = openai.OpenAI(
 # print(response.choices[0].message.content)
 # print("#" * 60)
 
-# 流式输出
+# 流式输出（同样是 chat 接口，当前停用中）
 # stream = client.chat.completions.create(
 #     model="qwen",
 #     messages=[{"role": "user", "content": "中国的首都是"}],

@@ -18,6 +18,13 @@ HTTP API 语义质量测试
 
 import pytest
 
+from minillm.server.routes import ENABLE_CHAT_API
+
+# chat 接口当前整体停用（minillm/server/routes.py 的 ENABLE_CHAT_API=False）：
+# 停用期间聊天相关用例自动跳过，接口恢复后无需改动即可继续生效。
+chat_api_required = pytest.mark.skipif(not ENABLE_CHAT_API, reason="Chat API 已停用")
+
+
 # ============================================================
 # 辅助函数：语义验证
 # ============================================================
@@ -66,6 +73,7 @@ def check_no_repetition(text: str, max_repeat: int = 5) -> bool:
 class TestHTTPSemanticQuality:
     """测试 HTTP API 返回内容的语义质量"""
 
+    @chat_api_required
     def test_chinese_conversation(self, http_test_client):
         """测试中文对话的语义正确性"""
         print("\n" + "=" * 60)
@@ -99,6 +107,7 @@ class TestHTTPSemanticQuality:
 
         print(f"✓ 通过（匹配到关键词: {matched}）")
 
+    @chat_api_required
     def test_english_conversation(self, http_test_client):
         """测试英文对话的语义正确性"""
         print("\n" + "=" * 60)
@@ -157,6 +166,7 @@ class TestHTTPSemanticQuality:
 
         print("✓ 通过（正确回答数学问题）")
 
+    @chat_api_required
     def test_code_generation(self, http_test_client):
         """测试代码生成能力"""
         print("\n" + "=" * 60)
@@ -218,6 +228,7 @@ class TestHTTPSemanticQuality:
 
         print(f"✓ 通过（匹配到: {matched}）")
 
+    @chat_api_required
     def test_chinese_knowledge_qa(self, http_test_client):
         """测试中文知识问答"""
         print("\n" + "=" * 60)
@@ -249,6 +260,7 @@ class TestHTTPSemanticQuality:
 
         print(f"✓ 通过（匹配到: {matched}）")
 
+    @chat_api_required
     def test_logical_reasoning(self, http_test_client):
         """测试逻辑推理能力"""
         print("\n" + "=" * 60)
@@ -284,6 +296,7 @@ class TestHTTPSemanticQuality:
 
         print(f"✓ 通过（匹配到: {matched}）")
 
+    @chat_api_required
     def test_streaming_semantic_quality(self, http_test_client):
         """测试流式输出的语义质量"""
         print("\n" + "=" * 60)
@@ -430,6 +443,7 @@ class TestHTTPSemanticQuality:
 
         print(f"✓ 通过（无乱码，找到关键词: {found_keywords}）")
 
+    @chat_api_required
     def test_multi_turn_conversation(self, http_test_client):
         """测试多轮对话的语义连贯性"""
         print("\n" + "=" * 60)

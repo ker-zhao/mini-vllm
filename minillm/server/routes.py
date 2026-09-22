@@ -27,6 +27,16 @@ from minillm.server.schemas import (
 
 router = APIRouter()
 
+# Chat 接口总开关：非流式与流式（stream=true）两条路径目前都有已知问题，
+# 先整体下线，请求会直接拿到 501；实现代码保留在下面，
+# 待修复后把这里改成 True 即可恢复（配套测试会随开关自动生效）。
+ENABLE_CHAT_API = False
+
+CHAT_API_DISABLED_DETAIL = (
+    "Chat API 已停用：/v1/chat/completions（含 stream=true）当前存在已知问题，"
+    "修复后再开放；期间请改用 /v1/completions"
+)
+
 
 def _encode_stop_sequences(stop, tokenizer) -> list[list[int]] | None:
     """把 stop 参数编码为停止 token 序列列表
@@ -67,8 +77,12 @@ async def chat_completions(request: ChatCompletionRequest):
     """
     Chat Completion API (OpenAI compatible)
 
-    支持流式和非流式输出
+    支持流式和非流式输出；当前由 ``ENABLE_CHAT_API`` 控制，
+    停用期间（默认）直接返回 501，不进入生成流程。
     """
+    if not ENABLE_CHAT_API:
+        raise HTTPException(status_code=501, detail=CHAT_API_DISABLED_DETAIL)
+
     try:
         inference_service = get_inference_service()
         model_manager = get_model_manager()

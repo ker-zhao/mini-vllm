@@ -125,6 +125,7 @@ output_ids = model.generate(
   命中的 token 会被剥离，不出现在输出里
 - 流式路径通过回退缓冲保证停止文本不会提前发出（见 `InferenceService.generate_stream`）
 - `/v1/completions` 与 `/v1/chat/completions` 行为一致
+  （chat 接口当前整体停用，见 `minillm/server/routes.py` 的 `ENABLE_CHAT_API`）
 
 ## 未来扩展
 

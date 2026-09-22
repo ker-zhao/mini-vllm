@@ -2,13 +2,21 @@
 简单的客户端示例
 
 展示如何使用 miniLLM API 进行推理
+
+注意：chat 接口（/v1/chat/completions）当前整体停用，默认示例改为走
+completions；待 chat 修复后可用 `python examples/simple_client.py chat` 再试。
 """
 
 import openai
 
 
 def simple_chat():
-    """简单的聊天示例"""
+    """
+    简单的聊天示例
+
+    注意：chat 接口当前整体停用（返回 501），需要等
+    minillm/server/routes.py 里的 ENABLE_CHAT_API 打开后才能用。
+    """
     client = openai.OpenAI(
         base_url="http://localhost:8000/v1",
         api_key="dummy",
@@ -90,13 +98,13 @@ def batch_completion():
 
 
 def main():
-    """主函数"""
+    """主函数：默认走 completions（chat 接口停用中），传 chat 可显式走聊天"""
     import sys
 
-    if len(sys.argv) > 1 and sys.argv[1] == "batch":
-        batch_completion()
-    else:
+    if len(sys.argv) > 1 and sys.argv[1] == "chat":
         simple_chat()
+    else:
+        batch_completion()
 
 
 if __name__ == "__main__":

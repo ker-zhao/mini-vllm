@@ -177,6 +177,41 @@ class TestStopSequenceEncoding:
         assert calls == [False]
 
 
+class TestChatAPIDisabled:
+    """chat 接口当前整体停用（见 routes.ENABLE_CHAT_API），确保不会被误用"""
+
+    @staticmethod
+    def _request(stream: bool = False):
+        from minillm.server.schemas import ChatCompletionRequest, ChatMessage
+
+        return ChatCompletionRequest(
+            model="test",
+            messages=[ChatMessage(role="user", content="Hello")],
+            stream=stream,
+        )
+
+    def test_switch_is_off(self):
+        """默认应处于停用状态，接口恢复时把开关改成 True 即可"""
+        from minillm.server.routes import ENABLE_CHAT_API
+
+        assert ENABLE_CHAT_API is False
+
+    def test_handler_returns_501(self):
+        """非流式与流式都应直接返回 501，而不是进入生成流程"""
+        import asyncio
+
+        from fastapi import HTTPException
+
+        from minillm.server.routes import chat_completions
+
+        for stream in (False, True):
+            with pytest.raises(HTTPException) as excinfo:
+                asyncio.run(chat_completions(self._request(stream=stream)))
+
+            assert excinfo.value.status_code == 501
+            assert "/v1/completions" in excinfo.value.detail
+
+
 class TestAppState:
     """测试应用状态管理"""
 

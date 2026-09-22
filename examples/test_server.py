@@ -9,7 +9,10 @@ import openai
 
 
 def test_chat_completion():
-    """测试 Chat Completion API"""
+    """测试 Chat Completion API
+
+    注意：chat 接口当前整体停用（返回 501），待修复后再启用。
+    """
     print("\n" + "=" * 60)
     print("测试 Chat Completion API")
     print("=" * 60)
@@ -34,7 +37,10 @@ def test_chat_completion():
 
 
 def test_chat_completion_stream():
-    """测试流式 Chat Completion"""
+    """测试流式 Chat Completion
+
+    注意：chat 接口当前整体停用（返回 501），待修复后再启用。
+    """
     print("\n" + "=" * 60)
     print("测试流式 Chat Completion")
     print("=" * 60)
@@ -151,8 +157,10 @@ def main():
         test_models_list()
 
         # API 测试
-        test_chat_completion()
-        test_chat_completion_stream()
+        # chat 接口当前停用（见 minillm/server/routes.py 的 ENABLE_CHAT_API），
+        # 恢复后再把下面两行打开
+        # test_chat_completion()
+        # test_chat_completion_stream()
         test_completion()
 
         # 统计信息

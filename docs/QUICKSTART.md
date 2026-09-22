@@ -71,47 +71,44 @@ client = openai.OpenAI(
     api_key="dummy"
 )
 
-# 非流式
-response = client.chat.completions.create(
+# 非流式（chat 接口停用中，改用 completions）
+response = client.completions.create(
     model="qwen",
-    messages=[
-        {"role": "system", "content": "You are a helpful assistant."},
-        {"role": "user", "content": "你好！"}
-    ],
+    prompt="从前有座山",
     max_tokens=100,
     temperature=0.7
 )
 
-print(response.choices[0].message.content)
+print(response.choices[0].text)
 
 # 流式
-stream = client.chat.completions.create(
+stream = client.completions.create(
     model="qwen",
-    messages=[{"role": "user", "content": "讲个故事"}],
+    prompt="讲个故事",
     stream=True,
     max_tokens=200
 )
 
 for chunk in stream:
-    if chunk.choices[0].delta.content:
-        print(chunk.choices[0].delta.content, end="", flush=True)
+    if chunk.choices[0].text:
+        print(chunk.choices[0].text, end="", flush=True)
 ```
 
 ### 方式 2: 使用 curl
 
 ```bash
-# Chat Completions
-curl http://localhost:8000/v1/chat/completions \
-  -H "Content-Type: application/json" \
-  -d '{
-    "model": "qwen",
-    "messages": [
-      {"role": "user", "content": "你好"}
-    ],
-    "max_tokens": 100
-  }'
+# Chat Completions（当前停用：返回 501，待修复后开放）
+# curl http://localhost:8000/v1/chat/completions \
+#   -H "Content-Type: application/json" \
+#   -d '{
+#     "model": "qwen",
+#     "messages": [
+#       {"role": "user", "content": "你好"}
+#     ],
+#     "max_tokens": 100
+#   }'
 
-# Completions
+# Completions（推荐）
 curl http://localhost:8000/v1/completions \
   -H "Content-Type: application/json" \
   -d '{
@@ -124,11 +121,11 @@ curl http://localhost:8000/v1/completions \
 ### 方式 3: 运行示例代码
 
 ```bash
-# 交互式聊天
+# 批量补全（chat 接口停用期间的默认路径）
 python examples/simple_client.py
 
-# 批量测试
-python examples/simple_client.py batch
+# 交互式聊天（chat 接口恢复后才能用）
+python examples/simple_client.py chat
 
 # 完整测试
 python examples/test_server.py
@@ -138,7 +135,7 @@ python examples/test_server.py
 
 | 端点 | 方法 | 说明 |
 |------|------|------|
-| `/v1/chat/completions` | POST | Chat API (推荐) |
+| `/v1/chat/completions` | POST | Chat API（当前停用，返回 501） |
 | `/v1/completions` | POST | 补全 API |
 | `/v1/models` | GET | 模型列表 |
 | `/health` | GET | 健康检查 |
