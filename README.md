@@ -29,8 +29,10 @@ pip install -e ".[server]"
 
 ### 启动服务
 
+两种启动方式等价，都走同一套启动逻辑（自举、建应用、停机收尾）：
+
 ```bash
-# 基本启动
+# 方式一：命令行参数
 minillm serve --model /path/to/model
 
 # 完整参数示例
@@ -40,7 +42,23 @@ minillm serve \
     --port 8000 \
     --device cuda \
     --max-concurrent 8
+
+# 方式二：环境变量（适合 IDE 断点调试，参数写在 .env.local 里）
+cp .env.example .env.local   # 填写 MINILLM_MODEL_PATH
+python -m minillm.server
 ```
+
+`.env.local` 由 IDE（`.vscode/launch.json` 的 `envFile`）自动注入；在终端里直接运行
+方式二需要先手动注入：
+
+```bash
+set -a; source .env.local; set +a
+python -m minillm.server
+```
+
+两种方式支持同一组开关，对应关系是 `--tp-size` ↔ `MINILLM_TP_SIZE`、
+`--max-batch-tokens` ↔ `MINILLM_MAX_BATCH_TOKENS`、`--disable-cors` ↔
+`MINILLM_DISABLE_CORS`，完整清单见 `.env.example` 与 `minillm/launcher.py`。
 
 ### 使用 API
 
@@ -129,12 +147,17 @@ minillm/
 # 2 卡张量并行
 minillm serve --model /path/to/qwen-1.8B --tp-size 2
 
+# env 启动方式同样支持（.env.local 里写 MINILLM_TP_SIZE=2）
+python -m minillm.server
+
 # 也支持直接用 torchrun
 torchrun --nproc_per_node=2 -m minillm.cli.main serve --model /path/to/model --tp-size 2
 ```
 
-`--tp-size > 1` 时会自动以 torchrun 拉起 N 个进程（每进程一张卡，NCCL 通信），
-只有 rank 0 提供 HTTP 服务，其它 rank 参与集合通信。
+`--tp-size > 1`（或 `MINILLM_TP_SIZE > 1`）时会自动以 torchrun 拉起 N 个进程
+（每进程一张卡，NCCL 通信），只有 rank 0 提供 HTTP 服务，其它 rank 参与集合通信。
+自举时 env 入口会重启 `minillm.server`（配置随环境变量继承），CLI 入口会重启
+`minillm.cli.main serve` 并原样转发参数。
 
 **切分方式**（Megatron 风格）：Q/K/V 按 head 切、`c_proj`/`down_proj` 行并行 +
 all-reduce、`gate`/`up_proj` 列并行、`wte`/`lm_head` 按词表切、KV cache 按 head 切，

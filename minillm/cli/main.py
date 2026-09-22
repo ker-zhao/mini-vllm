@@ -3,22 +3,40 @@
 import argparse
 import logging
 import sys
+from collections.abc import Sequence
 
 from minillm.cli.serve import serve_command
+from minillm.utils.logger import configure_logging
 
 
 def setup_logging(verbose: bool = False):
-    """配置日志"""
-    level = logging.DEBUG if verbose else logging.INFO
-    logging.basicConfig(
-        level=level,
-        format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-        datefmt="%Y-%m-%d %H:%M:%S",
-    )
+    """配置日志（委托给 :func:`minillm.utils.logger.configure_logging`）"""
+    configure_logging(logging.DEBUG if verbose else logging.INFO)
 
 
-def main():
-    """CLI 主入口"""
+def extract_subcommand_argv(argv: Sequence[str], command: str) -> list[str]:
+    """
+    取出子命令之后的原始参数，供 torchrun 自举原样转发。
+
+    不能按固定下标切：``minillm -v serve ...`` 时子命令并不在 ``argv[1]``，
+    会把 ``serve`` 本身也切进来，子进程再补一个 ``serve`` 就成了
+    ``serve serve --model ...``，argparse 直接报 unrecognized。
+
+    Args:
+        argv: 不含程序名的完整参数（``sys.argv[1:]``）
+        command: 子命令名
+
+    Returns:
+        子命令之后的参数；找不到子命令时返回空列表
+    """
+    try:
+        return list(argv[argv.index(command) + 1 :])
+    except ValueError:
+        return []
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """构造命令行解析器（单独抽出来便于测试直接断言子进程 argv）"""
     parser = argparse.ArgumentParser(
         prog="minillm",
         description="miniLLM - 高性能推理引擎",
@@ -112,6 +130,13 @@ def main():
         help="张量并行的集合通信后端 (默认: auto，按可见 GPU 数选择)",
     )
 
+    return parser
+
+
+def main():
+    """CLI 主入口"""
+    parser = build_parser()
+
     # 解析参数
     args = parser.parse_args()
 
@@ -121,7 +146,7 @@ def main():
     # 执行命令
     if args.command == "serve":
         # 把 serve 之后的原始参数原样传给子进程（自举成 torchrun 时要用）
-        serve_argv = sys.argv[2:]
+        serve_argv = extract_subcommand_argv(sys.argv[1:], args.command)
         serve_command(args, serve_argv)
     else:
         parser.print_help()

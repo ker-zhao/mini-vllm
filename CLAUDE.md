@@ -80,8 +80,11 @@ pre-commit run --all-files
 
 ### 启动服务
 
+两条入口（命令行参数 / 环境变量）都收敛到 `minillm/launcher.py` 的
+`run_server`，支持的开关一一对应：
+
 ```bash
-# 基本启动（需要提供模型路径）
+# 方式一：命令行参数
 minillm serve --model /path/to/model
 
 # 完整参数
@@ -94,13 +97,24 @@ minillm serve \
     --max-model-len 2048 \
     --max-batch-tokens 2048 \
     --scheduling-policy fcfs   # 可选 priority
+
+# 方式二：环境变量（.env.local 里的 MINILLM_* 变量）
+cp .env.example .env.local    # 至少填 MINILLM_MODEL_PATH
+set -a; source .env.local; set +a
+python -m minillm.server
 ```
+
+张量并行下两条入口都会自举成 torchrun：CLI 重启 `minillm.cli.main serve` 并转发原始
+参数，env 入口重启 `minillm.server`（配置随环境变量继承）。改动自举逻辑时，两条路都要顾。
 
 ### IDE 调试
 
 1. 复制环境配置文件：`cp .env.example .env.local`
 2. 修改 `.env.local` 中的模型路径等参数
 3. 在 VS Code 中按 F5 选择 "调试 miniLLM 服务器"（配置位于 `.vscode/launch.json`，通过 `.env.local` 管理环境变量，支持断点调试和变量监视）
+
+注意 `.env.local` 由 IDE 的 `envFile` 注入，代码里不读 dotenv；终端里要自己
+`set -a; source .env.local; set +a`。
 
 ## 开发流程
 

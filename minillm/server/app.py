@@ -26,7 +26,7 @@ async def lifespan(app: FastAPI):
     # 先让后台工作线程退出（张量并行下 worker 会把 Shutdown 广播给所有 rank，
     # 保证各 rank 在同一轮离开生成循环），之后再释放模型。
     # process group 的销毁不在这里做：非 driver rank 不经过 lifespan，
-    # 由 cli/serve.py 在所有 rank 上都走到的 finally 里统一销毁。
+    # 由 minillm.launcher.run_server 在所有 rank 上都走到的 finally 里统一销毁。
     if app_state.inference_service is not None:
         logger.info("Shutting down inference service...")
         app_state.inference_service.shutdown()
