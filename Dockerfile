@@ -1,22 +1,33 @@
 # Dockerfile for miniLLM Inference Server
+#
+# 基础镜像选择：项目要求 Python >= 3.12（pyproject.toml），而 Ubuntu 22.04 的
+# 软件源只有 Python 3.10，所以这里使用自带 Python 3.12 的 Ubuntu 24.04 CUDA
+# runtime 镜像。
 
-FROM nvidia/cuda:12.1.0-runtime-ubuntu22.04
+FROM nvidia/cuda:12.6.3-runtime-ubuntu24.04
 
 # 设置工作目录
 WORKDIR /app
 
-# 安装系统依赖
-RUN apt-get update && apt-get install -y \
-    python3.12 \
+# 系统依赖：Python 3.12（Ubuntu 24.04 自带）与 curl（供 HEALTHCHECK 使用）
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    python3 \
     python3-pip \
-    git \
+    python3-venv \
+    curl \
     && rm -rf /var/lib/apt/lists/*
 
-# 复制项目文件
+# Ubuntu 24.04 的系统 pip 受 PEP 668（externally managed）限制，
+# 依赖统一安装到独立 venv 里
+ENV VIRTUAL_ENV=/opt/venv
+RUN python3 -m venv "$VIRTUAL_ENV"
+ENV PATH="$VIRTUAL_ENV/bin:$PATH"
+
+# 复制项目文件（.dockerignore 已排除 .venv/.git/缓存等）
 COPY . /app
 
 # 安装 Python 依赖
-RUN pip3 install --no-cache-dir -e ".[server]"
+RUN pip install --no-cache-dir -e ".[server]"
 
 # 暴露端口
 EXPOSE 8000
