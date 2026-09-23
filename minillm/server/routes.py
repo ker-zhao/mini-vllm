@@ -37,6 +37,27 @@ CHAT_API_DISABLED_DETAIL = (
     "修复后再开放；期间请改用 /v1/completions"
 )
 
+# 内部 finish_reason → OpenAI 规范取值
+# 内部值：eos（自然结束）/ stop_token（命中 stop）/ max_tokens（达到 max_tokens）/
+# length（达到 max_model_len）/ aborted（请求被中止）；对外只暴露 OpenAI 的 stop / length。
+OPENAI_FINISH_REASONS: dict[str, str] = {
+    "eos": "stop",
+    "stop_token": "stop",
+    "aborted": "stop",
+    "max_tokens": "length",
+    "length": "length",
+}
+
+
+def _to_openai_finish_reason(finish_reason: str | None) -> str | None:
+    """把内部 finish_reason 映射为 OpenAI 规范取值（stop / length）。
+
+    未登记的取值原样返回，避免吞掉未知状态。
+    """
+    if finish_reason is None:
+        return None
+    return OPENAI_FINISH_REASONS.get(finish_reason, finish_reason)
+
 
 def _encode_stop_sequences(stop, tokenizer) -> list[list[int]] | None:
     """把 stop 参数编码为停止 token 序列列表
@@ -124,7 +145,7 @@ async def chat_completions(request: ChatCompletionRequest):
                 ChatCompletionResponseChoice(
                     index=0,
                     message=ChatMessage(role="assistant", content=result["generated_text"]),
-                    finish_reason=result["finish_reason"],
+                    finish_reason=_to_openai_finish_reason(result["finish_reason"]),
                 )
             ],
             usage=ChatCompletionResponseUsage(
@@ -201,7 +222,7 @@ async def _stream_chat_completion(
                     ChatCompletionStreamResponseChoice(
                         index=0,
                         delta=ChatCompletionStreamResponseDelta(),
-                        finish_reason=chunk["finish_reason"],
+                        finish_reason=_to_openai_finish_reason(chunk["finish_reason"]),
                     )
                 ],
             )
@@ -262,7 +283,7 @@ async def _stream_completion(
                     CompletionResponseChoice(
                         index=0,
                         text="",
-                        finish_reason=chunk["finish_reason"],
+                        finish_reason=_to_openai_finish_reason(chunk["finish_reason"]),
                     )
                 ],
             )
@@ -351,7 +372,7 @@ async def completions(request: CompletionRequest):
                     CompletionResponseChoice(
                         index=i,
                         text=text,
-                        finish_reason=result["finish_reason"],
+                        finish_reason=_to_openai_finish_reason(result["finish_reason"]),
                     )
                 )
                 total_prompt_tokens += result.get("num_prompt_tokens", 0)
@@ -391,7 +412,7 @@ async def completions(request: CompletionRequest):
                 CompletionResponseChoice(
                     index=0,
                     text=text,
-                    finish_reason=result["finish_reason"],
+                    finish_reason=_to_openai_finish_reason(result["finish_reason"]),
                 )
             ],
             usage=ChatCompletionResponseUsage(

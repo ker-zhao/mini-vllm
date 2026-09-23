@@ -518,7 +518,7 @@ class TestAPIAdvanced:
         text = result["choices"][0]["text"]
         finish_reason = result["choices"][0]["finish_reason"]
 
-        assert finish_reason == "stop_token"
+        assert finish_reason == "stop"
         assert not text.endswith(",")
         assert "," not in text
 
@@ -552,7 +552,7 @@ class TestAPIAdvanced:
             if choice["finish_reason"] is not None:
                 stream_reason = choice["finish_reason"]
 
-        assert stream_reason == "stop_token"
+        assert stream_reason == "stop"
         assert "," not in stream_text
         assert stream_text == non_stream["choices"][0]["text"]
 
@@ -582,7 +582,7 @@ class TestAPIAdvanced:
         finish_reason = result["choices"][0]["finish_reason"]
 
         # 命中完整的 stop 序列才停止；停止文本本身不出现在输出里
-        assert finish_reason == "stop_token"
+        assert finish_reason == "stop"
         assert stop not in text
         assert not text.endswith(stop)
         # 停止之前的内容应与完整生成的前缀一致

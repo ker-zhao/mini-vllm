@@ -35,7 +35,7 @@ class ChatCompletionResponseChoice(BaseModel):
 
     index: int = Field(..., description="选项索引")
     message: ChatMessage = Field(..., description="生成的消息")
-    finish_reason: str | None = Field(None, description="完成原因")
+    finish_reason: str | None = Field(None, description="完成原因（OpenAI 规范：stop / length）")
 
 
 class ChatCompletionResponseUsage(BaseModel):
@@ -70,7 +70,7 @@ class ChatCompletionStreamResponseChoice(BaseModel):
 
     index: int = Field(..., description="选项索引")
     delta: ChatCompletionStreamResponseDelta = Field(..., description="增量内容")
-    finish_reason: str | None = Field(None, description="完成原因")
+    finish_reason: str | None = Field(None, description="完成原因（OpenAI 规范：stop / length）")
 
 
 class ChatCompletionStreamResponse(BaseModel):
@@ -108,7 +108,7 @@ class CompletionResponseChoice(BaseModel):
 
     index: int = Field(..., description="选项索引")
     text: str = Field(..., description="生成的文本")
-    finish_reason: str | None = Field(None, description="完成原因")
+    finish_reason: str | None = Field(None, description="完成原因（OpenAI 规范：stop / length）")
     logprobs: dict | None = Field(None, description="Log 概率")
 
 
