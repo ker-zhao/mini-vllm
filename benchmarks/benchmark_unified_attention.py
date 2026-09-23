@@ -38,21 +38,18 @@ def benchmark_attention(
         key = torch.randn(total_tokens, num_kv_heads, head_dim, device=device, dtype=dtype)
         value = torch.randn(total_tokens, num_kv_heads, head_dim, device=device, dtype=dtype)
         context_lens = torch.zeros(batch_size, device=device, dtype=torch.int32)
-        # 为每个序列分配不同的 block 范围，避免冲突
-        slot_mapping_list = []
-        for batch_idx in range(batch_size):
-            base_slot = batch_idx * seq_len
-            slot_mapping_list.append(
-                torch.arange(base_slot, base_slot + seq_len, device=device, dtype=torch.int32)
-            )
-        slot_mapping = torch.cat(slot_mapping_list)
+        # 每个序列贡献 seq_len 个 query token：cu_seqlens = [0, seq_len, ..., batch_size*seq_len]
+        cu_seqlens = torch.arange(
+            0, batch_size * seq_len + 1, seq_len, device=device, dtype=torch.int32
+        )
     else:
         # Decode: 每个序列 1 个 query token
         query = torch.randn(batch_size, num_heads, head_dim, device=device, dtype=dtype)
         key = torch.randn(batch_size, num_kv_heads, head_dim, device=device, dtype=dtype)
         value = torch.randn(batch_size, num_kv_heads, head_dim, device=device, dtype=dtype)
         context_lens = torch.full((batch_size,), seq_len - 1, device=device, dtype=torch.int32)
-        slot_mapping = torch.full((batch_size,), seq_len - 1, device=device, dtype=torch.int32)
+        # 每个序列 1 个 query token：cu_seqlens = [0, 1, ..., batch_size]
+        cu_seqlens = torch.arange(batch_size + 1, device=device, dtype=torch.int32)
 
     num_blocks = batch_size * max_num_blocks + 10
     key_cache = torch.randn(
@@ -61,9 +58,15 @@ def benchmark_attention(
     value_cache = torch.randn(
         num_blocks, block_size, num_kv_heads, head_dim, device=device, dtype=dtype
     )
-    block_tables = torch.randint(
-        0, num_blocks, (batch_size, max_num_blocks), device=device, dtype=torch.int32
-    )
+    # 为每个序列分配互不重叠的物理 block（与真实使用方式一致）
+    block_tables = torch.zeros((batch_size, max_num_blocks), device=device, dtype=torch.int32)
+    for batch_idx in range(batch_size):
+        block_tables[batch_idx] = torch.arange(
+            batch_idx * max_num_blocks,
+            (batch_idx + 1) * max_num_blocks,
+            device=device,
+            dtype=torch.int32,
+        )
 
     scale = 1.0 / (head_dim**0.5)
     num_kv_groups = num_heads // num_kv_heads
@@ -78,7 +81,7 @@ def benchmark_attention(
             value_cache.clone(),
             block_tables,
             context_lens,
-            slot_mapping,
+            cu_seqlens,
             block_size,
             scale,
             num_kv_groups,
@@ -96,7 +99,7 @@ def benchmark_attention(
             value_cache.clone(),
             block_tables,
             context_lens,
-            slot_mapping,
+            cu_seqlens,
             block_size,
             scale,
             num_kv_groups,
