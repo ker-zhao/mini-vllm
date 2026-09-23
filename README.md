@@ -46,7 +46,7 @@
 | 调度策略 | FCFS 与 Priority 两种策略 |
 | 张量并行 | 层内切分（Q/K/V 按 head、`gate`/`up_proj` 列并行、`c_proj`/`down_proj` 行并行），CLI / env 自动以 `torchrun` 自举 |
 | 双入口 | 命令行参数与环境变量（`.env.local`）等价；后者适合 IDE 断点调试 |
-| 部署 | 提供 Dockerfile 与 docker-compose（含 `HEALTHCHECK`） |
+| 部署 | Dockerfile / docker-compose（**未维护、暂不可用**，见[部署](#-部署)），推荐源码或 systemd |
 
 ## 📋 支持的模型
 
@@ -191,9 +191,12 @@ CLI 参数与环境变量一一对应，完整清单见 [`.env.example`](.env.ex
 - 命中的停止文本**不会出现在输出中**（流式与非流式一致）；
 - 流式路径为保证不泄漏停止文本，最多延迟 `max_stop_len` 个 token 再输出。
 
-**`finish_reason` 取值**：`max_tokens`（达到 `max_tokens`）、`eos`（模型自然结束）、
-`stop_token`（命中 `stop`）、`length`（达到 `max_model_len`），请求被中止时为 `aborted`。
-注意这些取值与 OpenAI 规范的 `stop` / `length` 不同，见[已知限制](#️-已知限制)。
+**`finish_reason` 取值**：与 OpenAI 规范一致，对外只返回 `stop` / `length`：
+
+| 对外取值 | 含义 | 内部取值（仅日志/调试可见） |
+|---|---|---|
+| `stop` | 自然结束（EOS）、命中 `stop`，或请求被中止 | `eos` / `stop_token` / `aborted` |
+| `length` | 达到 `max_tokens` 或 `max_model_len` | `max_tokens` / `length` |
 
 ### 使用 OpenAI SDK
 
@@ -470,6 +473,10 @@ pre-commit run --all-files     # 提交前必跑
 
 ## 📦 部署
 
+> ⚠️ **Docker / Docker Compose 部署当前未维护、暂不可用**：基础镜像与构建流程近期有
+> 改动，但未完成完整的构建验证（需外网拉取基础镜像）。请优先使用源码启动
+> （见[快速开始](#-快速开始)）或下方的 systemd 方式，Docker 命令仅供参考。
+
 ### Docker
 
 ```bash
@@ -575,13 +582,12 @@ HTTP 服务当前没有暴露该开关，CPU 上运行 HTTP 服务不在支持�
 
 ## ⚠️ 已知限制
 
-- `/v1/chat/completions` 停用；`finish_reason` 取值（`eos` / `stop_token` / `max_tokens`）
-  与 OpenAI 规范（`stop` / `length`）不同；
+- `/v1/chat/completions` 停用（见常见问题）；
+- Docker 部署未维护、暂不可用（见[部署](#-部署)）；
 - 服务端只加载一个模型，且**没有任何鉴权**——请勿直接暴露到公网，需自行在反代层加认证；
 - 张量并行仅支持 Qwen1，且 NCCL 路径尚未在真实多卡环境验证（gloo 单卡模拟已验证控制流）；
 - Qwen3.5 不支持 PagedAttention（GDN 层带 recurrent state），走传统 KV cache；
-- Llama 等其他架构未实现；`n` 参数仅支持 1；无 chunked prefill / prefix caching；
-- 仓库未附带 LICENSE 文件，仅供学习与研究使用。
+- Llama 等其他架构未实现；`n` 参数仅支持 1；无 chunked prefill / prefix caching。
 
 ## 🗺️ 路线图
 
@@ -602,5 +608,5 @@ HTTP 服务当前没有暴露该开关，CPU 上运行 HTTP 服务不在支持�
 
 ## 📄 许可证
 
-本仓库未附带开源许可证文件，代码仅供学习与研究使用。
-如需在项目中引用或二次分发，请先补齐 LICENSE。
+本项目采用 [MIT License](LICENSE)，Copyright (c) 2026 ker-zhao。
+详见仓库根目录的 [`LICENSE`](LICENSE) 文件。

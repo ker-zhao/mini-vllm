@@ -1,5 +1,8 @@
 # Dockerfile for miniLLM Inference Server
 #
+# NOTE: Docker 部署当前「未维护、暂不可用」（见 README「部署」章节）：
+# 基础镜像与构建流程有改动但未完成完整的构建验证。
+#
 # 基础镜像选择：项目要求 Python >= 3.12（pyproject.toml），而 Ubuntu 22.04 的
 # 软件源只有 Python 3.10，所以这里使用自带 Python 3.12 的 Ubuntu 24.04 CUDA
 # runtime 镜像。
