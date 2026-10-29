@@ -3,9 +3,9 @@ import torch.nn as nn
 
 from minillm.config import Qwen3_5Config
 from minillm.layers.gdn_attention import Qwen3_5GatedDeltaNet
+from minillm.layers.mlp import SwiGLU_MLP
 from minillm.layers.rms_norm import Qwen3_5RMSNorm
 from minillm.models.qwen3_5.attention import Qwen3_5Attention
-from minillm.models.qwen3_5.mlp import Qwen3_5MLP
 
 
 class Qwen3_5DecoderLayer(nn.Module):
@@ -32,8 +32,14 @@ class Qwen3_5DecoderLayer(nn.Module):
         else:
             raise ValueError(f"Unknown block type: {self.block_type}")
 
-        # MLP
-        self.mlp = Qwen3_5MLP(config)
+        # MLP（与 Qwen1 同一实现，只是不接张量并行：Qwen3.5 尚未接入 TP）
+        self.mlp = SwiGLU_MLP(
+            hidden_size=config.hidden_size,
+            intermediate_size=config.intermediate_size,
+            hidden_act=config.hidden_act,
+            bias=False,
+            parallel=False,
+        )
 
         # LayerNorm
         self.input_layernorm = Qwen3_5RMSNorm(config.hidden_size, eps=config.rms_norm_eps)

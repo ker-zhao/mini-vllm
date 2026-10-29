@@ -3,11 +3,13 @@
 import logging
 import sys
 from pathlib import Path
+from typing import Any, cast
 
 import torch
 
 __all__ = [
     "configure_logging",
+    "get_parameter",
     "init_logger",
     "is_cuda_device",
     "resolve_device",
@@ -218,3 +220,18 @@ def validate_model_directory(model_path: str) -> tuple[bool, str]:
         return False, f"No weight files (.safetensors or .bin) found in {model_path}"
 
     return True, ""
+
+
+def get_parameter(model: torch.nn.Module, name: str) -> torch.nn.Parameter:
+    """按点分名称取参数，支持 ``layers.0.xxx`` 这种列表下标。
+
+    权重加载器把 HF 名字映射成我们的参数名后，用它定位目标参数。
+
+    Raises:
+        AttributeError: 名字里有一段不是模型的属性
+        IndexError: 名字里的下标越界
+    """
+    target: Any = model
+    for part in name.split("."):
+        target = target[int(part)] if part.isdigit() else getattr(target, part)
+    return cast(torch.nn.Parameter, target)

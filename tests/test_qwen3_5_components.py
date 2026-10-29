@@ -14,20 +14,21 @@ import pytest
 import torch
 
 from minillm.config import Qwen3_5Config
+from minillm.layers.attention_utils import repeat_kv
 from minillm.layers.gdn_attention import (
     Qwen3_5GatedDeltaNet,
     Qwen3_5RMSNormGated,
     l2norm,
     torch_chunk_gated_delta_rule,
 )
+from minillm.layers.mlp import SwiGLU_MLP
 from minillm.layers.rms_norm import Qwen3_5RMSNorm
 from minillm.layers.rotary_embedding import (
     Qwen3_5TextRotaryEmbedding,
     apply_rotary_pos_emb,
     rotate_half,
 )
-from minillm.models.qwen3_5.attention import Qwen3_5Attention, repeat_kv
-from minillm.models.qwen3_5.mlp import Qwen3_5MLP
+from minillm.models.qwen3_5.attention import Qwen3_5Attention
 
 # ============================================================================
 # Attention 和 MLP 组件测试
@@ -212,7 +213,9 @@ def test_mlp_init():
         hidden_act="silu",
     )
 
-    mlp = Qwen3_5MLP(config)
+    mlp = SwiGLU_MLP(
+        config.hidden_size, config.intermediate_size, config.hidden_act, parallel=False
+    )
 
     assert mlp.hidden_size == 512
     assert mlp.intermediate_size == 1536
@@ -231,7 +234,9 @@ def test_mlp_forward_shape():
         hidden_act="silu",
     )
 
-    mlp = Qwen3_5MLP(config)
+    mlp = SwiGLU_MLP(
+        config.hidden_size, config.intermediate_size, config.hidden_act, parallel=False
+    )
 
     x = torch.randn(batch_size, seq_len, hidden_size)
     output = mlp(x)
@@ -251,7 +256,9 @@ def test_mlp_swiglu_mechanism():
         hidden_act="silu",
     )
 
-    mlp = Qwen3_5MLP(config)
+    mlp = SwiGLU_MLP(
+        config.hidden_size, config.intermediate_size, config.hidden_act, parallel=False
+    )
 
     # 设置固定权重以便测试
     with torch.no_grad():
@@ -276,7 +283,9 @@ def test_mlp_different_activations():
             hidden_act=act_fn,
         )
 
-        mlp = Qwen3_5MLP(config)
+        mlp = SwiGLU_MLP(
+            config.hidden_size, config.intermediate_size, config.hidden_act, parallel=False
+        )
         x = torch.randn(2, 4, 64)
         output = mlp(x)
 

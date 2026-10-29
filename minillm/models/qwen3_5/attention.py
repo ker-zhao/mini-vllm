@@ -3,26 +3,9 @@ import torch.nn as nn
 
 from minillm.attention import paged_attention
 from minillm.config import Qwen3_5Config
+from minillm.layers.attention_utils import repeat_kv
 from minillm.layers.rms_norm import Qwen3_5RMSNorm
 from minillm.layers.rotary_embedding import apply_rotary_pos_emb
-
-
-def repeat_kv(hidden_states: torch.Tensor, n_rep: int) -> torch.Tensor:
-    """
-    用于 GQA (Grouped Query Attention) 的 KV 重复
-
-    将 (batch, num_key_value_heads, seqlen, head_dim)
-    扩展为 (batch, num_attention_heads, seqlen, head_dim)
-
-    等价于 torch.repeat_interleave(x, dim=1, repeats=n_rep)
-    """
-    batch, num_key_value_heads, slen, head_dim = hidden_states.shape
-    if n_rep == 1:
-        return hidden_states
-    hidden_states = hidden_states[:, :, None, :, :].expand(
-        batch, num_key_value_heads, n_rep, slen, head_dim
-    )
-    return hidden_states.reshape(batch, num_key_value_heads * n_rep, slen, head_dim)
 
 
 class Qwen3_5Attention(nn.Module):

@@ -1,11 +1,10 @@
 from collections.abc import Generator
-from typing import Any
 
 import torch
 import torch.nn as nn
 
 from minillm.distributed.tp_layers import collect_weight_loaders
-from minillm.utils import init_logger
+from minillm.utils import get_parameter, init_logger
 
 logger = init_logger(__name__)
 
@@ -52,7 +51,7 @@ def load_qwen_weights(
 
         # 获取对应的参数
         try:
-            param = get_parameter_by_name(model, our_name)
+            param = get_parameter(model, our_name)
         except (AttributeError, KeyError):
             logger.warning(f"Parameter not found: {our_name} (from {hf_name})")
             continue
@@ -114,26 +113,3 @@ def map_weight_name(hf_name: str) -> str | None:
 
     # LayerNorm
     return name.replace("ln_1", "input_layernorm").replace("ln_2", "post_attention_layernorm")
-
-
-def get_parameter_by_name(model: nn.Module, name: str) -> nn.Parameter:
-    """
-    根据名称获取参数
-
-    Args:
-        model: 模型实例
-        name: 参数名（支持嵌套，如 "layers.0.self_attn.c_attn.weight"）
-
-    Returns:
-        parameter: 参数对象
-
-    Raises:
-        AttributeError: 参数不存在
-    """
-    parts = name.split(".")
-
-    obj: Any = model
-    for part in parts:
-        obj = obj[int(part)] if part.isdigit() else getattr(obj, part)
-
-    return obj  # type: ignore[return-value]

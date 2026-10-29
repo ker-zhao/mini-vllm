@@ -1,5 +1,4 @@
 from collections.abc import Generator
-from typing import Any
 
 import torch
 import torch.nn as nn
@@ -10,7 +9,7 @@ from minillm.layers.rms_norm import Qwen3_5RMSNorm
 from minillm.layers.rotary_embedding import Qwen3_5TextRotaryEmbedding
 from minillm.models.base_model import BaseModel, PastKeyValues
 from minillm.models.qwen3_5.decoder import Qwen3_5DecoderLayer
-from minillm.utils import init_logger
+from minillm.utils import get_parameter, init_logger
 
 logger = init_logger(__name__)
 
@@ -206,14 +205,6 @@ class Qwen3_5ForCausalLM(BaseModel):
         # 使用预构建的映射
         return self._weight_mapping.get(hf_name, None)
 
-    def _get_parameter_by_name(self, name: str) -> nn.Parameter:
-        """根据名称获取参数"""
-        parts = name.split(".")
-        obj: Any = self
-        for part in parts:
-            obj = obj[int(part)] if part.isdigit() else getattr(obj, part)
-        return obj  # type: ignore[return-value]
-
     def load_weights(
         self, weights_iterator: Generator[tuple[str, torch.Tensor], None, None]
     ) -> set[str]:
@@ -238,7 +229,7 @@ class Qwen3_5ForCausalLM(BaseModel):
 
             # 获取对应的参数
             try:
-                param = self._get_parameter_by_name(our_name)
+                param = get_parameter(self, our_name)
             except (AttributeError, KeyError):
                 logger.warning(f"Parameter not found: {our_name} (from {hf_name})")
                 continue

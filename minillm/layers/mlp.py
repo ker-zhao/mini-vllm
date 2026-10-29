@@ -37,6 +37,7 @@ class SwiGLU_MLP(nn.Module):
         intermediate_size: int,
         hidden_act: str = "silu",
         bias: bool = False,
+        parallel: bool = True,
     ):
         """
         Args:
@@ -44,6 +45,8 @@ class SwiGLU_MLP(nn.Module):
             intermediate_size: 中间层维度（通常是 hidden_size 的 2.5-4 倍）
             hidden_act: 激活函数名称 ("silu", "gelu", "relu", "gelu_new")
             bias: 是否在线性层中使用 bias
+            parallel: 是否接入张量并行。False 时用普通 ``nn.Linear``——
+                权重不切分，逐 rank 完整复制（Qwen3.5 这类尚未接入 TP 的模型用）
         """
         super().__init__()
         self.hidden_size = hidden_size
@@ -51,9 +54,15 @@ class SwiGLU_MLP(nn.Module):
 
         # 三个线性层。down_proj 的 all-reduce 在 RowParallelLinear 内部完成，
         # 因此本层无需显式调用集合通信。
-        self.gate_proj = ColumnParallelLinear(self.hidden_size, self.intermediate_size, bias=bias)
-        self.up_proj = ColumnParallelLinear(self.hidden_size, self.intermediate_size, bias=bias)
-        self.down_proj = RowParallelLinear(self.intermediate_size, self.hidden_size, bias=bias)
+        if parallel:
+            gate_up_cls: type[nn.Module] = ColumnParallelLinear
+            down_cls: type[nn.Module] = RowParallelLinear
+        else:
+            gate_up_cls = down_cls = nn.Linear
+
+        self.gate_proj = gate_up_cls(self.hidden_size, self.intermediate_size, bias=bias)
+        self.up_proj = gate_up_cls(self.hidden_size, self.intermediate_size, bias=bias)
+        self.down_proj = down_cls(self.intermediate_size, self.hidden_size, bias=bias)
 
         # 激活函数
         if hidden_act not in ACT2FN:
@@ -77,7 +86,7 @@ class SwiGLU_MLP(nn.Module):
         up_output = self.up_proj(x)
 
         # SwiGLU: act(gate) * up
-        if self._has_fused_activation and use_triton_ops():
+        if self._has_fused_activation and use_triton_ops() and gate_output.is_cuda:
             intermediate = _triton_swiglu(gate_output, up_output)
         else:
             intermediate = self.act_fn(gate_output) * up_output
