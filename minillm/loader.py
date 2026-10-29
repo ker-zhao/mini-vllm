@@ -12,7 +12,7 @@ from pathlib import Path
 import torch
 from tqdm import tqdm
 
-from minillm.config import ModelConfig
+from minillm.config import ModelConfig, Qwen3_5Config
 from minillm.distributed.switch import get_tp_context, use_tp
 from minillm.models import get_config_class, get_model_class
 from minillm.models.base_model import BaseModel
@@ -56,6 +56,12 @@ class WeightLoadingError(ModelLoaderError):
 
 class ArchitectureNotSupportedError(ModelLoaderError):
     """不支持的架构"""
+
+
+def _read_architecture(model_path: str) -> str:
+    """读 `config.json` 的 `architectures[0]`——模型注册表的键。"""
+    with (Path(model_path) / "config.json").open() as f:
+        return json.load(f)["architectures"][0]
 
 
 def find_weight_files(model_path: str) -> tuple[list[str], str]:
@@ -203,36 +209,21 @@ class BaseModelLoader(ABC):
         if not is_valid:
             raise ModelNotFoundError(error_msg)
 
-        # 3. 加载配置 - 首先读取架构信息，然后使用对应的配置类
-        import json
-        from pathlib import Path
-        from typing import Any
-
-        config_file = Path(model_path) / "config.json"
-        with config_file.open() as f:
-            config_dict = json.load(f)
-
-        architecture = config_dict["architectures"][0]
-
-        # 尝试获取架构特定的配置类
-        config_class: type[Any] | None = get_config_class(architecture)
-
-        if config_class is not None:
-            # 使用架构特定的配置类
-            model_config = config_class.from_pretrained(model_path)
-            logger.info(
-                f"Loaded config using {config_class.__name__}: {architecture} "
-                f"({model_config.num_hidden_layers} layers)"
-            )
-        else:
-            # 回退到通用 ModelConfig
-            model_config = ModelConfig.from_pretrained(model_path)
-            logger.info(
-                f"Loaded config: {model_config.architecture} ({model_config.num_hidden_layers} layers)"
-            )
+        # 3. 读 config.json 的 architectures[0]，决定用哪个配置类与模型类
+        architecture = _read_architecture(model_path)
+        config_class = get_config_class(architecture) or ModelConfig
+        model_config = config_class.from_pretrained(model_path)
+        logger.info(
+            "Loaded config using %s: %s (%d layers)",
+            config_class.__name__,
+            architecture,
+            model_config.num_hidden_layers,
+        )
 
         # 4. 初始化模型结构（CPU上，权重随机）
-        model = self._initialize_model(model_config)
+        model_class = get_model_class(architecture)
+        with torch.device("cpu"):
+            model = model_class(model_config)
         logger.info("Initialized model structure")
 
         # 5. 加载权重（子类实现）
@@ -250,29 +241,6 @@ class BaseModelLoader(ABC):
         logger.info("Model loading complete")
         return model
 
-    def _initialize_model(self, model_config) -> BaseModel:
-        """初始化模型结构"""
-        # 获取架构名称（支持不同的配置类）
-        if hasattr(model_config, "architecture"):
-            architecture = model_config.architecture
-        else:
-            # 对于没有 architecture 属性的配置，从类型推断
-            # 例如 Qwen3_5Config -> Qwen3_5ForConditionalGeneration
-            config_class_name = type(model_config).__name__
-            if config_class_name == "Qwen3_5Config":
-                architecture = "Qwen3_5ForConditionalGeneration"
-            else:
-                raise ValueError(
-                    f"Cannot determine architecture from config type: {config_class_name}"
-                )
-
-        # 获取模型类
-        model_class = get_model_class(architecture)
-
-        # 实例化模型（始终以 fp32 初始化，权重加载完成后再整体转换）
-        with torch.device("cpu"):
-            return model_class(model_config)
-
     @staticmethod
     def _resolve_dtype(model_config, dtype: torch.dtype | None) -> torch.dtype:
         """
@@ -288,7 +256,7 @@ class BaseModelLoader(ABC):
         return resolve_dtype(dtype, fallback_from=model_config)
 
     @abstractmethod
-    def load_weights(self, model: BaseModel, model_config: ModelConfig) -> None:
+    def load_weights(self, model: BaseModel, model_config: ModelConfig | Qwen3_5Config) -> None:
         """
         加载权重到模型（子类实现）
 
@@ -302,7 +270,7 @@ class BaseModelLoader(ABC):
 class DefaultModelLoader(BaseModelLoader):
     """默认模型加载器：支持SafeTensors和PyTorch格式"""
 
-    def load_weights(self, model: BaseModel, model_config: ModelConfig) -> None:
+    def load_weights(self, model: BaseModel, model_config: ModelConfig | Qwen3_5Config) -> None:
         """加载权重"""
         # 1. 查找权重文件
         weight_files, format_type = find_weight_files(model_config.model_path)

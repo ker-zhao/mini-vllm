@@ -1,70 +1,44 @@
+"""模型注册表：HuggingFace `config.json` 的 `architectures[0]` → (模型类, 配置类)。
+
+显式字典而不是装饰器：加一个模型就是加一行，看代码的人不用先去理解注册机制。
+"""
+
+from minillm.config import ModelConfig, Qwen3_5Config
 from minillm.models.base_model import BaseModel
 
-# 全局注册表
-_MODEL_REGISTRY: dict[str, type[BaseModel]] = {}
-_CONFIG_REGISTRY: dict[str, type] = {}
+__all__ = [
+    "MODELS",
+    "get_config_class",
+    "get_model_class",
+    "list_supported_architectures",
+]
 
+# 注意导入顺序：这两个模块只依赖 minillm.config / layers / distributed，
+# 不再回头导入本模块，因此这里不存在循环。
+from minillm.models.qwen.model import QWenLMHeadModel  # noqa: E402
+from minillm.models.qwen3_5.model import Qwen3_5ForCausalLM  # noqa: E402
 
-def register_model(architecture: str, config_class: type | None = None):
-    """
-    装饰器：注册模型类和对应的配置类
-
-    Usage:
-        @register_model("LlamaForCausalLM", LlamaConfig)
-        class LlamaForCausalLM(nn.Module):
-            ...
-    """
-
-    def decorator(model_class: type[BaseModel]) -> type[BaseModel]:
-        if architecture in _MODEL_REGISTRY:
-            raise ValueError(f"Architecture '{architecture}' already registered")
-
-        _MODEL_REGISTRY[architecture] = model_class
-
-        # 注册配置类（如果提供）
-        if config_class is not None:
-            _CONFIG_REGISTRY[architecture] = config_class
-
-        return model_class
-
-    return decorator
+MODELS: dict[str, tuple[type[BaseModel], type[ModelConfig] | type[Qwen3_5Config]]] = {
+    "QWenLMHeadModel": (QWenLMHeadModel, ModelConfig),
+    "Qwen3_5ForConditionalGeneration": (Qwen3_5ForCausalLM, Qwen3_5Config),
+}
 
 
 def get_model_class(architecture: str) -> type[BaseModel]:
-    """根据架构名获取模型类"""
-    if architecture not in _MODEL_REGISTRY:
+    """根据架构名获取模型类。"""
+    if architecture not in MODELS:
         raise ValueError(
-            f"Architecture '{architecture}' not supported. "
-            f"Available: {list(_MODEL_REGISTRY.keys())}"
+            f"Architecture '{architecture}' not supported. Available: {list(MODELS.keys())}"
         )
+    return MODELS[architecture][0]
 
-    return _MODEL_REGISTRY[architecture]
 
-
-def get_config_class(architecture: str) -> type | None:
-    """根据架构名获取配置类"""
-    return _CONFIG_REGISTRY.get(architecture)
+def get_config_class(architecture: str) -> type[ModelConfig] | type[Qwen3_5Config] | None:
+    """根据架构名获取配置类（未登记时返回 None，由调用方回退到 ModelConfig）。"""
+    entry = MODELS.get(architecture)
+    return entry[1] if entry else None
 
 
 def list_supported_architectures() -> list[str]:
-    """列出所有支持的架构"""
-    return list(_MODEL_REGISTRY.keys())
-
-
-# 导入模型以触发注册（必须在函数定义之后）
-# ruff: noqa: E402
-from . import (
-    qwen,  # noqa: E402
-    qwen3_5,  # noqa: E402
-)
-
-# 保持向后兼容：从 qwen 导出 QWenLMHeadModel
-from .qwen import QWenLMHeadModel  # noqa: E402
-
-__all__ = [
-    "register_model",
-    "get_model_class",
-    "get_config_class",
-    "list_supported_architectures",
-    "QWenLMHeadModel",
-]
+    """列出所有支持的架构。"""
+    return list(MODELS)

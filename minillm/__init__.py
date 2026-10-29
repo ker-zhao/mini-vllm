@@ -6,7 +6,7 @@ __version__ = "0.1.0"
 from .engine import Engine
 from .loader import DefaultModelLoader, load_model
 from .model_runner import ModelRunner
-from .models import get_model_class, list_supported_architectures, register_model
+from .models import get_model_class, list_supported_architectures
 from .scheduler import Scheduler, SchedulerConfig, SchedulingPolicy
 from .sequence import GenerationRequest, Sequence
 from .tokenizer import TokenizerWrapper
@@ -27,8 +27,7 @@ __all__ = [
     "TokenizerWrapper",
     # 高级 API
     "DefaultModelLoader",
-    # 模型注册（高级）
-    "register_model",
+    # 模型注册表（高级）
     "get_model_class",
     "list_supported_architectures",
 ]

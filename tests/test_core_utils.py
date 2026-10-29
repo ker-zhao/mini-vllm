@@ -13,10 +13,9 @@ from pathlib import Path
 
 import pytest
 import torch
-import torch.nn as nn
 
 from minillm.model_runner import ModelRunnerOutput
-from minillm.models import get_model_class, list_supported_architectures, register_model
+from minillm.models import MODELS, get_config_class, get_model_class, list_supported_architectures
 from minillm.scheduler import ScheduledRequest, SchedulerOutput
 from minillm.utils import resolve_dtype, resolve_model_path, validate_model_directory
 
@@ -113,54 +112,35 @@ class TestPathUtils:
 
 
 class TestModelRegistry:
-    """测试 model registry 模块"""
+    """模型注册表：显式 MODELS 字典"""
 
     def test_list_architectures(self):
-        """测试列出已注册的架构"""
         archs = list_supported_architectures()
         assert "QWenLMHeadModel" in archs
+        assert "Qwen3_5ForConditionalGeneration" in archs
 
     def test_get_model_class(self):
-        """测试获取模型类"""
-        # 获取已注册的模型类
-        qwen_class = get_model_class("QWenLMHeadModel")
-        assert qwen_class is not None
+        assert get_model_class("QWenLMHeadModel") is not None
+
+    def test_get_config_class(self):
+        from minillm.config import ModelConfig, Qwen3_5Config
+
+        assert get_config_class("QWenLMHeadModel") is ModelConfig
+        assert get_config_class("Qwen3_5ForConditionalGeneration") is Qwen3_5Config
+        assert get_config_class("UnsupportedModel") is None
 
     def test_get_unsupported_architecture(self):
-        """测试获取不支持的架构"""
         with pytest.raises(ValueError):
             get_model_class("UnsupportedModel")
 
-    def test_register_new_model(self):
-        """测试注册新模型"""
+    def test_registry_entries_are_complete(self):
+        """每个登记项都要有模型类与配置类，且能被 list 出来"""
+        from minillm.models.base_model import BaseModel
 
-        @register_model("TestModelForRegistry")
-        class TestModelForRegistry(nn.Module):
-            def __init__(self):
-                super().__init__()
-                self.linear = nn.Linear(10, 10)
-
-        # 验证注册成功
-        assert "TestModelForRegistry" in list_supported_architectures()
-
-        # 验证可以获取
-        test_class = get_model_class("TestModelForRegistry")
-        assert test_class == TestModelForRegistry
-
-    def test_duplicate_registration(self):
-        """测试重复注册"""
-
-        # 先注册一个模型
-        @register_model("TestModelDuplicate")
-        class TestModelDuplicate(nn.Module):
-            pass
-
-        # 尝试重复注册
-        with pytest.raises(ValueError):
-
-            @register_model("TestModelDuplicate")
-            class AnotherTestModel(nn.Module):
-                pass
+        for architecture, (model_class, config_class) in MODELS.items():
+            assert issubclass(model_class, BaseModel), architecture
+            assert hasattr(config_class, "from_pretrained"), architecture
+            assert architecture in list_supported_architectures()
 
 
 # ============================================================
