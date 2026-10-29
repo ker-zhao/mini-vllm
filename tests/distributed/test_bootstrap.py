@@ -62,8 +62,8 @@ class TestBuildTorchrunCommand:
         # 子进程的 argv 必须能被 CLI 自己的解析器接受，且模型路径没丢
         parsed = build_parser().parse_args(args.training_script_args)
         assert parsed.command == "serve"
-        assert parsed.model == "/m"
-        assert parsed.tp_size == 2
+        assert parsed.model_path == "/m"
+        assert parsed.tensor_parallel_size == 2
 
     def test_env_entry_targets_server_module(self):
         """env 入口：重启自己，配置靠继承的环境变量传递，因此不带任何参数"""
@@ -153,7 +153,7 @@ class TestServeConfigFromEnv:
         assert config.max_concurrent == 8
         assert (config.max_model_len, config.max_num_batched_tokens) == (2048, 2048)
         assert config.scheduling_policy == "fcfs"
-        assert config.enable_cors is True
+        assert config.disable_cors is False
         assert (config.tensor_parallel_size, config.tp_backend) == (1, "auto")
         assert config.reload is False  # reload 只属于 CLI
 
@@ -181,18 +181,18 @@ class TestServeConfigFromEnv:
         assert config.max_model_len == 512
         assert config.max_num_batched_tokens == 1024
         assert config.scheduling_policy == "priority"
-        assert config.enable_cors is False
+        assert config.disable_cors is True
         assert (config.tensor_parallel_size, config.tp_backend) == (2, "gloo")
 
     @pytest.mark.parametrize("raw", ["1", "true", "YES", "On"])
     def test_disable_cors_truthy(self, raw: str):
         config = ServeConfig.from_env({"MINILLM_MODEL_PATH": "/m", "MINILLM_DISABLE_CORS": raw})
-        assert config.enable_cors is False
+        assert config.disable_cors is True
 
     @pytest.mark.parametrize("raw", ["0", "false", "No", "OFF", ""])
     def test_disable_cors_falsy(self, raw: str):
         config = ServeConfig.from_env({"MINILLM_MODEL_PATH": "/m", "MINILLM_DISABLE_CORS": raw})
-        assert config.enable_cors is True
+        assert config.disable_cors is False
 
     @pytest.mark.parametrize("env", [{}, {"MINILLM_MODEL_PATH": ""}, {"MINILLM_MODEL_PATH": "  "}])
     def test_missing_model_path(self, env: dict):
@@ -237,19 +237,19 @@ class TestServeConfigFromCliArgs:
         config = ServeConfig.from_cli_args(args)
 
         assert config.model_path == "/m"
-        assert config.max_num_batched_tokens == 1024  # max_batch_tokens 改名
-        assert config.enable_cors is False  # disable_cors 取反
+        assert config.max_num_batched_tokens == 1024
+        assert config.disable_cors is True
         assert config.scheduling_policy == "priority"
         assert config.tensor_parallel_size == 2
         assert config.reload is False
 
     def test_tolerates_partial_namespace(self):
         """手工构造的残缺 Namespace 也能构造配置，缺字段走默认值"""
-        config = ServeConfig.from_cli_args(argparse.Namespace(model="/m"))
+        config = ServeConfig.from_cli_args(argparse.Namespace(model_path="/m"))
 
         assert config.model_path == "/m"
         assert config.port == 8000
-        assert config.enable_cors is True
+        assert config.disable_cors is False
 
 
 class TestExtractSubcommandArgv:

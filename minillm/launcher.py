@@ -19,53 +19,139 @@ import signal
 import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 from minillm.utils import configure_logging
 
 logger = logging.getLogger(__name__)
-
-# 与 CLI 的 --scheduling-policy / --tp-backend choices 保持一致
-_SCHEDULING_POLICIES = ("fcfs", "priority")
-_TP_BACKENDS = ("auto", "nccl", "gloo")
 
 # 沿用 minillm.triton_ops.switch 的布尔取值约定
 _ENABLED_VALUES = {"1", "true", "yes", "on"}
 _DISABLED_VALUES = {"0", "false", "no", "off"}
 
 
-def _env_str(env: Mapping[str, str], name: str, default: str) -> str:
-    value = env.get(name, "").strip()
-    return value or default
+@dataclass(frozen=True)
+class Option:
+    """一个启动参数在三种表示之间的对应关系。
+
+    ``dest`` 同时是 ``ServeConfig`` 的字段名与 argparse 的 dest，因此
+    "命令行旗标 → 配置字段 → 环境变量" 这条链上不存在改名，加参数只需加一行。
+    """
+
+    dest: str
+    flag: str  # 主命令行旗标，如 "--max-concurrent"
+    env: str | None  # 环境变量名；None 表示只支持 CLI
+    type: type  # str / int / bool
+    default: str | int | bool
+    help: str
+    aliases: tuple[str, ...] = ()  # 其他可接受的旗标写法
+    choices: tuple[str, ...] = ()  # 非空时校验 CLI 与环境变量
+    required: bool = False  # CLI 必填；env 入口缺省时报错
 
 
-def _env_int(env: Mapping[str, str], name: str, default: int) -> int:
-    raw = env.get(name, "").strip()
-    if not raw:
-        return default
-    try:
-        return int(raw)
-    except ValueError as exc:
-        raise ValueError(f"{name} 必须是整数，当前为 {raw!r}") from exc
+# 唯一的参数清单：argparse（CLI 入口）与 from_env（env 入口）都由它生成。
+# 新增参数 = 在这里加一行 + 在 ServeConfig 里加一个字段。
+OPTIONS: tuple[Option, ...] = (
+    Option(
+        "model_path",
+        "--model",
+        "MINILLM_MODEL_PATH",
+        str,
+        "",
+        "模型路径（本地目录）",
+        required=True,
+    ),
+    Option("host", "--host", "MINILLM_HOST", str, "0.0.0.0", "监听地址"),
+    Option("port", "--port", "MINILLM_PORT", int, 8000, "监听端口"),
+    Option("device", "--device", "MINILLM_DEVICE", str, "cuda", "运行设备：cuda / cuda:N / cpu"),
+    Option(
+        "max_concurrent", "--max-concurrent", "MINILLM_MAX_CONCURRENT", int, 8, "最大并发序列数"
+    ),
+    Option(
+        "max_model_len", "--max-model-len", "MINILLM_MAX_MODEL_LEN", int, 2048, "单请求最大上下文"
+    ),
+    Option(
+        "max_num_batched_tokens",
+        "--max-batch-tokens",
+        "MINILLM_MAX_BATCH_TOKENS",
+        int,
+        2048,
+        "单批次 token 预算",
+    ),
+    Option(
+        "scheduling_policy",
+        "--scheduling-policy",
+        "MINILLM_SCHEDULING_POLICY",
+        str,
+        "fcfs",
+        "调度策略",
+        choices=("fcfs", "priority"),
+    ),
+    Option("disable_cors", "--disable-cors", "MINILLM_DISABLE_CORS", bool, False, "禁用 CORS"),
+    Option(
+        "tensor_parallel_size",
+        "--tensor-parallel-size",
+        "MINILLM_TP_SIZE",
+        int,
+        1,
+        "张量并行度，>1 时自动以 torchrun 拉起 N 个进程",
+        aliases=("--tp-size",),
+    ),
+    Option(
+        "tp_backend",
+        "--tp-backend",
+        "MINILLM_TP_BACKEND",
+        str,
+        "auto",
+        "张量并行的集合通信后端",
+        choices=("auto", "nccl", "gloo"),
+    ),
+    # env 入口恒为 False：IDE 调试下热重载无法工作
+    Option("reload", "--reload", None, bool, False, "开发热重载（与 --tp-size > 1 不兼容）"),
+)
 
 
-def _env_flag(env: Mapping[str, str], name: str, default: bool) -> bool:
-    raw = env.get(name, "").strip().lower()
-    if not raw:
-        return default
-    if raw in _ENABLED_VALUES:
-        return True
-    if raw in _DISABLED_VALUES:
-        return False
-    raise ValueError(
-        f"{name} 的取值无法识别: {raw!r}，可选 {sorted(_ENABLED_VALUES | _DISABLED_VALUES)} 或留空"
-    )
+def add_serve_arguments(parser: argparse.ArgumentParser) -> None:
+    """把 :data:`OPTIONS` 注册成 argparse 参数（供 ``minillm serve`` 使用）。"""
+    for option in OPTIONS:
+        help_text = option.help if option.required else f"{option.help}（默认: {option.default}）"
+        kwargs: dict[str, Any] = {
+            "dest": option.dest,
+            "default": option.default,
+            "help": help_text,
+        }
+        if option.type is bool:
+            kwargs["action"] = "store_true"
+        else:
+            kwargs["type"] = option.type
+        if option.choices:
+            kwargs["choices"] = list(option.choices)
+        if option.required:
+            kwargs["required"] = True
+        parser.add_argument(option.flag, *option.aliases, **kwargs)
 
 
-def _env_choice(env: Mapping[str, str], name: str, default: str, allowed: Sequence[str]) -> str:
-    value = _env_str(env, name, default)
-    if value not in allowed:
-        raise ValueError(f"{name} 的取值无法识别: {value!r}，可选 {list(allowed)}")
-    return value
+def _parse_env(option: Option, raw: str) -> str | int | bool:
+    """把一个环境变量的字符串取值转换成配置字段的类型。"""
+    name = option.env
+    if option.type is bool:
+        value = raw.lower()
+        if value in _ENABLED_VALUES:
+            return True
+        if value in _DISABLED_VALUES:
+            return False
+        raise ValueError(
+            f"{name} 的取值无法识别: {raw!r}，"
+            f"可选 {sorted(_ENABLED_VALUES | _DISABLED_VALUES)} 或留空"
+        )
+    if option.type is int:
+        try:
+            return int(raw)
+        except ValueError as exc:
+            raise ValueError(f"{name} 必须是整数，当前为 {raw!r}") from exc
+    if option.choices and raw not in option.choices:
+        raise ValueError(f"{name} 的取值无法识别: {raw!r}，可选 {list(option.choices)}")
+    return raw
 
 
 @dataclass(frozen=True)
@@ -80,36 +166,18 @@ class ServeConfig:
     max_model_len: int = 2048
     max_num_batched_tokens: int = 2048
     scheduling_policy: str = "fcfs"
-    enable_cors: bool = True
+    disable_cors: bool = False
     tensor_parallel_size: int = 1
     tp_backend: str = "auto"
-    # 仅 CLI 有 --reload；env 入口恒为 False（IDE 调试下 reload 也无法工作）
     reload: bool = False
 
     @classmethod
     def from_cli_args(cls, args: argparse.Namespace) -> "ServeConfig":
-        """
-        从 argparse.Namespace 构造。
-
-        统一用 ``getattr`` 取字段：新增 CLI 开关时不会连带炸掉这里的映射，
-        手工构造的残缺 Namespace（测试）也能用。
-        注意三处字段名不同：``model → model_path``、
-        ``max_batch_tokens → max_num_batched_tokens``、``disable_cors → enable_cors``（取反）。
-        """
-        return cls(
-            model_path=getattr(args, "model", ""),
-            host=getattr(args, "host", "0.0.0.0"),
-            port=getattr(args, "port", 8000),
-            device=getattr(args, "device", "cuda"),
-            max_concurrent=getattr(args, "max_concurrent", 8),
-            max_model_len=getattr(args, "max_model_len", 2048),
-            max_num_batched_tokens=getattr(args, "max_batch_tokens", 2048),
-            scheduling_policy=getattr(args, "scheduling_policy", "fcfs"),
-            enable_cors=not getattr(args, "disable_cors", False),
-            tensor_parallel_size=getattr(args, "tp_size", 1),
-            tp_backend=getattr(args, "tp_backend", "auto"),
-            reload=getattr(args, "reload", False),
-        )
+        """从 argparse.Namespace 构造（字段名与 :data:`OPTIONS` 一一对应）。"""
+        values: dict[str, Any] = {
+            option.dest: getattr(args, option.dest, option.default) for option in OPTIONS
+        }
+        return cls(**values)
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "ServeConfig":
@@ -117,37 +185,29 @@ class ServeConfig:
         从 ``MINILLM_*`` 环境变量构造（``env=None`` 表示 ``os.environ``）。
 
         这是 env 启动方式（``python -m minillm.server`` + ``.env.local``）的唯一
-        配置入口；变量名与默认值都收敛在这里，不再散落各处。
+        配置入口；变量名与默认值都由 :data:`OPTIONS` 给出。
 
         Raises:
             ValueError: 缺少 ``MINILLM_MODEL_PATH``，或整型/布尔/枚举取值非法，
                 异常消息里带变量名，便于直接看出是哪个变量写错了
         """
         env = os.environ if env is None else env
+        values: dict[str, Any] = {}
 
-        model_path = env.get("MINILLM_MODEL_PATH", "").strip()
-        if not model_path:
-            raise ValueError(
-                "未设置 MINILLM_MODEL_PATH 环境变量。"
-                "请复制 .env.example 为 .env.local 并填写模型路径"
-                "（终端运行需先 `set -a; source .env.local; set +a`）"
-            )
+        for option in OPTIONS:
+            raw = env.get(option.env, "").strip() if option.env else ""
+            if raw:
+                values[option.dest] = _parse_env(option, raw)
+            elif option.required:
+                raise ValueError(
+                    f"未设置 {option.env} 环境变量。"
+                    "请复制 .env.example 为 .env.local 并填写模型路径"
+                    "（终端运行需先 `set -a; source .env.local; set +a`）"
+                )
+            else:
+                values[option.dest] = option.default
 
-        return cls(
-            model_path=model_path,
-            host=_env_str(env, "MINILLM_HOST", "0.0.0.0"),
-            port=_env_int(env, "MINILLM_PORT", 8000),
-            device=_env_str(env, "MINILLM_DEVICE", "cuda"),
-            max_concurrent=_env_int(env, "MINILLM_MAX_CONCURRENT", 8),
-            max_model_len=_env_int(env, "MINILLM_MAX_MODEL_LEN", 2048),
-            max_num_batched_tokens=_env_int(env, "MINILLM_MAX_BATCH_TOKENS", 2048),
-            scheduling_policy=_env_choice(
-                env, "MINILLM_SCHEDULING_POLICY", "fcfs", _SCHEDULING_POLICIES
-            ),
-            enable_cors=not _env_flag(env, "MINILLM_DISABLE_CORS", False),
-            tensor_parallel_size=_env_int(env, "MINILLM_TP_SIZE", 1),
-            tp_backend=_env_choice(env, "MINILLM_TP_BACKEND", "auto", _TP_BACKENDS),
-        )
+        return cls(**values)
 
 
 def install_follower_signal_handlers() -> None:
@@ -243,7 +303,7 @@ def run_server(config: ServeConfig, *, entry_module: str, entry_args: Sequence[s
             max_model_len=config.max_model_len,
             max_num_batched_tokens=config.max_num_batched_tokens,
             scheduling_policy=config.scheduling_policy,
-            enable_cors=config.enable_cors,
+            enable_cors=not config.disable_cors,
             tensor_parallel_size=tp_size,
             tp_backend=tp_backend,
         )
