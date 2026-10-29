@@ -45,10 +45,10 @@ def baseline_results(http_model_key, http_test_client):
     print("\n生成 Baseline 结果...")
 
     # 模型和 tokenizer 直接复用 HTTP 服务已加载的实例，避免第二份权重占显存
-    from minillm.server.dependencies import app_state
+    from minillm.server.state import app_state
 
-    model = app_state.model_manager.model
-    tokenizer = app_state.model_manager.tokenizer
+    model = app_state.inference_service.model
+    tokenizer = app_state.tokenizer
 
     # 创建 Engine（模型声明不支持 PagedAttention 时关闭，与 HTTP 服务行为一致）
     config = SchedulerConfig(
@@ -483,9 +483,9 @@ class TestAPIStreaming:
 
         与 vLLM 一致：token 序列不截断，只在文本输出里排除停止序列。
         """
-        from minillm.server.dependencies import app_state
+        from minillm.server.state import app_state
 
-        tokenizer = app_state.model_manager.tokenizer
+        tokenizer = app_state.tokenizer
         payload = {
             "model": "qwen",
             "prompt": "中国的首都是",

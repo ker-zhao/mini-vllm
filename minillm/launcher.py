@@ -215,7 +215,7 @@ def run_server(config: ServeConfig, *, entry_module: str, entry_args: Sequence[s
         from minillm.distributed.context import destroy_distributed
         from minillm.distributed.switch import is_driver
         from minillm.server import create_app
-        from minillm.server.dependencies import app_state
+        from minillm.server.state import app_state
 
         logger.info("=" * 60)
         logger.info("miniLLM Inference Server")

@@ -17,7 +17,7 @@ import torch
 
 from minillm.async_engine import AsyncEngine, PendingRequest, StreamEnd
 from minillm.sequence import GenerationRequest, Sequence
-from minillm.service.inference_service import InferenceService
+from minillm.service import InferenceService
 
 # 模拟 Qwen byte-level tokenizer 的词表：普通 token 是 bytes，特殊 token 是 str
 _VOCAB = {
@@ -122,9 +122,7 @@ def _make_service(
     service = object.__new__(InferenceService)
     service.tokenizer = _TokenizerWrapper(inner)
     service.async_engine = _FakeAsyncEngine(tokens, finish_reason, stop_token_count)
-    service._total_requests = 0
-    service._total_tokens_generated = 0
-    service._total_time = 0.0
+    service._stats = {"requests": 0, "tokens": 0, "seconds": 0.0}
     return service
 
 

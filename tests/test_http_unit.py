@@ -16,19 +16,13 @@ class TestServerImports:
 
         assert create_app is not None
 
-    def test_import_dependencies(self):
-        """测试导入依赖模块"""
-        from minillm.server.dependencies import (
-            AppState,
-            app_state,
-            get_inference_service,
-            get_model_manager,
-        )
+    def test_import_state(self):
+        """测试导入进程级状态模块"""
+        from minillm.server.state import AppState, app_state, get_inference_service
 
         assert AppState is not None
         assert app_state is not None
         assert get_inference_service is not None
-        assert get_model_manager is not None
 
     def test_import_routes(self):
         """测试导入路由模块"""
@@ -89,32 +83,32 @@ class TestStopSequenceEncoding:
     """测试 stop 参数到停止 token 序列的转换"""
 
     def test_none_returns_none(self):
-        from minillm.server.routes import _encode_stop_sequences
+        from minillm.server.routes import _encode_stop
 
-        assert _encode_stop_sequences(None, _FakeTokenizer()) is None
+        assert _encode_stop(None, _FakeTokenizer()) is None
 
     def test_single_string(self):
-        from minillm.server.routes import _encode_stop_sequences
+        from minillm.server.routes import _encode_stop
 
-        assert _encode_stop_sequences("ab", _FakeTokenizer()) == [[ord("a"), ord("b")]]
+        assert _encode_stop("ab", _FakeTokenizer()) == [[ord("a"), ord("b")]]
 
     def test_list_keeps_every_entry(self):
         """stop 数组中的每一项都要生效，不能只取第一个"""
-        from minillm.server.routes import _encode_stop_sequences
+        from minillm.server.routes import _encode_stop
 
-        result = _encode_stop_sequences(["a", "bc"], _FakeTokenizer())
+        result = _encode_stop(["a", "bc"], _FakeTokenizer())
 
         assert result == [[ord("a")], [ord("b"), ord("c")]]
 
     def test_empty_strings_are_dropped(self):
-        from minillm.server.routes import _encode_stop_sequences
+        from minillm.server.routes import _encode_stop
 
-        assert _encode_stop_sequences(["", "a"], _FakeTokenizer()) == [[ord("a")]]
-        assert _encode_stop_sequences("", _FakeTokenizer()) is None
+        assert _encode_stop(["", "a"], _FakeTokenizer()) == [[ord("a")]]
+        assert _encode_stop("", _FakeTokenizer()) is None
 
     def test_stop_uses_no_special_tokens(self):
         """停止字符串本身不该被特殊 token 修饰"""
-        from minillm.server.routes import _encode_stop_sequences
+        from minillm.server.routes import _encode_stop
 
         calls = []
 
@@ -123,7 +117,7 @@ class TestStopSequenceEncoding:
                 calls.append(add_special_tokens)
                 return [1]
 
-        _encode_stop_sequences("stop", RecordingTokenizer())
+        _encode_stop("stop", RecordingTokenizer())
 
         assert calls == [False]
 
@@ -132,46 +126,24 @@ class TestAppState:
     """测试应用状态管理"""
 
     def test_app_state_initial(self):
-        """测试初始应用状态"""
-        from minillm.server.dependencies import AppState
+        """AppState 默认是个干净的容器"""
+        from minillm.server.state import AppState
 
         state = AppState()
-        assert state.model_manager is None
         assert state.inference_service is None
-
-    def test_get_model_manager_not_initialized(self):
-        """测试未初始化时获取模型管理器"""
-        from minillm.server.dependencies import app_state, get_model_manager
-
-        # 保存原始状态
-        original_manager = app_state.model_manager
-
-        try:
-            # 设置为未初始化状态
-            app_state.model_manager = None
-
-            with pytest.raises(RuntimeError, match="Model manager not initialized"):
-                get_model_manager()
-        finally:
-            # 恢复原始状态
-            app_state.model_manager = original_manager
+        assert state.tokenizer is None
 
     def test_get_inference_service_not_initialized(self):
-        """测试未初始化时获取推理服务"""
-        from minillm.server.dependencies import app_state, get_inference_service
+        """未初始化时取服务应报错，而不是返回 None"""
+        from minillm.server.state import app_state, get_inference_service
 
-        # 保存原始状态
-        original_service = app_state.inference_service
-
+        original = app_state.inference_service
         try:
-            # 设置为未初始化状态
             app_state.inference_service = None
-
-            with pytest.raises(RuntimeError, match="Inference service not initialized"):
+            with pytest.raises(RuntimeError, match="尚未初始化"):
                 get_inference_service()
         finally:
-            # 恢复原始状态
-            app_state.inference_service = original_service
+            app_state.inference_service = original
 
 
 class TestCLI:

@@ -193,7 +193,7 @@ def http_test_client(http_model_key, http_model_path):
     from fastapi.testclient import TestClient
 
     from minillm.server.app import create_app
-    from minillm.server.dependencies import app_state, get_inference_service
+    from minillm.server.state import app_state, get_inference_service
 
     print(f"\n[conftest] 创建 FastAPI app ({http_model_key}): {http_model_path}")
 
@@ -222,14 +222,7 @@ def http_test_client(http_model_key, http_model_path):
     except Exception as e:
         print(f"[conftest] 清理 InferenceService 时出错: {e}")
 
-    try:
-        if app_state.model_manager is not None:
-            app_state.model_manager.unload()
-            print("[conftest] 模型已卸载")
-    except Exception as e:
-        print(f"[conftest] 卸载模型时出错: {e}")
-
     app_state.inference_service = None
-    app_state.model_manager = None
+    app_state.tokenizer = None
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
