@@ -150,5 +150,5 @@ def test_sequence_with_block_table():
     block_table.append_blocks([0, 1, 2])
     seq.block_table = block_table
 
-    assert seq.block_table.num_blocks() == 3
+    assert seq.block_table.num_blocks == 3
     assert seq.block_table.block_size == 16
