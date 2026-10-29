@@ -1,10 +1,10 @@
 """
 简单的客户端示例
 
-展示如何使用 miniLLM API 进行推理
+展示如何使用 miniLLM 的 OpenAI 兼容接口（仅 /v1/completions）：
 
-注意：chat 接口（/v1/chat/completions）当前整体停用，默认示例改为走
-completions；待 chat 修复后可用 `python examples/simple_client.py chat` 再试。
+    python examples/simple_client.py         # 批量补全
+    python examples/simple_client.py chat    # 交互式多轮补全（手动拼接历史）
 """
 
 import openai
@@ -12,10 +12,10 @@ import openai
 
 def simple_chat():
     """
-    简单的聊天示例
+    交互式多轮生成。
 
-    注意：chat 接口当前整体停用（返回 501），需要等
-    minillm/server/routes.py 里的 ENABLE_CHAT_API 打开后才能用。
+    服务端只有 completion 接口，没有 chat 模板，因此历史由客户端拼成纯文本
+    prompt——这也正好说明 chat 接口本质上就是"拼 prompt + 解析回复"。
     """
     client = openai.OpenAI(
         base_url="http://localhost:8000/v1",
@@ -23,15 +23,12 @@ def simple_chat():
     )
 
     print("=" * 60)
-    print("简单聊天示例")
+    print("交互式生成（输入 quit 退出）")
     print("=" * 60)
 
-    messages = [
-        {"role": "system", "content": "You are a helpful assistant."},
-    ]
+    history = ""
 
     while True:
-        # 获取用户输入
         user_input = input("\nYou: ").strip()
         if not user_input:
             continue
@@ -39,31 +36,26 @@ def simple_chat():
             print("Goodbye!")
             break
 
-        # 添加用户消息
-        messages.append({"role": "user", "content": user_input})
-
-        # 调用 API
+        prompt = f"{history}User: {user_input}\nAssistant:"
         print("Assistant: ", end="", flush=True)
 
-        full_response = ""
-        stream = client.chat.completions.create(
+        reply = ""
+        stream = client.completions.create(
             model="qwen",
-            messages=messages,
+            prompt=prompt,
             max_tokens=200,
             temperature=0.7,
             stream=True,
         )
 
         for chunk in stream:
-            if chunk.choices[0].delta.content:
-                content = chunk.choices[0].delta.content
-                print(content, end="", flush=True)
-                full_response += content
+            text = chunk.choices[0].text
+            if text:
+                print(text, end="", flush=True)
+                reply += text
 
         print()
-
-        # 添加助手回复到历史
-        messages.append({"role": "assistant", "content": full_response})
+        history = f"{prompt}{reply}\n"
 
 
 def batch_completion():
@@ -98,7 +90,7 @@ def batch_completion():
 
 
 def main():
-    """主函数：默认走 completions（chat 接口停用中），传 chat 可显式走聊天"""
+    """主函数：默认批量补全；传 chat 走交互式多轮生成"""
     import sys
 
     if len(sys.argv) > 1 and sys.argv[1] == "chat":

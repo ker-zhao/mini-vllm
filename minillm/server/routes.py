@@ -7,18 +7,11 @@ from sse_starlette.sse import EventSourceResponse
 
 from minillm.server.dependencies import get_inference_service, get_model_manager
 from minillm.server.schemas import (
-    ChatCompletionRequest,
-    ChatCompletionResponse,
-    ChatCompletionResponseChoice,
-    ChatCompletionResponseUsage,
-    ChatCompletionStreamResponse,
-    ChatCompletionStreamResponseChoice,
-    ChatCompletionStreamResponseDelta,
-    ChatMessage,
     CompletionRequest,
     CompletionResponse,
     CompletionResponseChoice,
     CompletionStreamResponse,
+    CompletionUsage,
     HealthResponse,
     ModelCard,
     ModelList,
@@ -26,16 +19,6 @@ from minillm.server.schemas import (
 )
 
 router = APIRouter()
-
-# Chat 接口总开关：非流式与流式（stream=true）两条路径目前都有已知问题，
-# 先整体下线，请求会直接拿到 501；实现代码保留在下面，
-# 待修复后把这里改成 True 即可恢复（配套测试会随开关自动生效）。
-ENABLE_CHAT_API = False
-
-CHAT_API_DISABLED_DETAIL = (
-    "Chat API 已停用：/v1/chat/completions（含 stream=true）当前存在已知问题，"
-    "修复后再开放；期间请改用 /v1/completions"
-)
 
 # 内部 finish_reason → OpenAI 规范取值
 # 内部值：eos（自然结束）/ stop_token（命中 stop）/ max_tokens（达到 max_tokens）/
@@ -86,150 +69,6 @@ def _encode_stop_sequences(stop, tokenizer) -> list[list[int]] | None:
             sequences.append(token_ids)
 
     return sequences or None
-
-
-# ============================================================================
-# Chat Completion API
-# ============================================================================
-
-
-@router.post("/v1/chat/completions", response_model=ChatCompletionResponse)
-async def chat_completions(request: ChatCompletionRequest):
-    """
-    Chat Completion API (OpenAI compatible)
-
-    支持流式和非流式输出；当前由 ``ENABLE_CHAT_API`` 控制，
-    停用期间（默认）直接返回 501，不进入生成流程。
-    """
-    if not ENABLE_CHAT_API:
-        raise HTTPException(status_code=501, detail=CHAT_API_DISABLED_DETAIL)
-
-    try:
-        inference_service = get_inference_service()
-        model_manager = get_model_manager()
-
-        # 将消息转换为 prompt
-        prompt = _messages_to_prompt(request.messages)
-
-        # 处理 stop
-        stop_sequences = _encode_stop_sequences(request.stop, model_manager.tokenizer)
-
-        # 流式输出
-        if request.stream:
-            return EventSourceResponse(
-                _stream_chat_completion(
-                    inference_service=inference_service,
-                    request_data=request,
-                    prompt=prompt,
-                    stop_sequences=stop_sequences,
-                    model_name=model_manager.model_name,
-                )
-            )
-
-        # 非流式输出
-        result = inference_service.generate(
-            prompt=prompt,
-            max_tokens=request.max_tokens,
-            temperature=request.temperature,
-            top_p=request.top_p,
-            top_k=request.top_k,
-            stop_sequences=stop_sequences,
-        )
-
-        # 构建响应
-        return ChatCompletionResponse(
-            id=result["request_id"],
-            created=int(time.time()),
-            model=model_manager.model_name,
-            choices=[
-                ChatCompletionResponseChoice(
-                    index=0,
-                    message=ChatMessage(role="assistant", content=result["generated_text"]),
-                    finish_reason=_to_openai_finish_reason(result["finish_reason"]),
-                )
-            ],
-            usage=ChatCompletionResponseUsage(
-                prompt_tokens=result["num_prompt_tokens"],
-                completion_tokens=result["num_generated_tokens"],
-                total_tokens=result["num_prompt_tokens"] + result["num_generated_tokens"],
-            ),
-        )
-
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e)) from e
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e)) from e
-
-
-async def _stream_chat_completion(
-    inference_service,
-    request_data: ChatCompletionRequest,
-    prompt: str,
-    stop_sequences: list[list[int]] | None,
-    model_name: str,
-):
-    """流式 chat completion 生成器"""
-    request_id = f"chatcmpl-{int(time.time() * 1000)}"
-    created = int(time.time())
-
-    # 首个 chunk: role
-    first_chunk = ChatCompletionStreamResponse(
-        id=request_id,
-        created=created,
-        model=model_name,
-        choices=[
-            ChatCompletionStreamResponseChoice(
-                index=0,
-                delta=ChatCompletionStreamResponseDelta(role="assistant", content=""),
-                finish_reason=None,
-            )
-        ],
-    )
-    yield {"data": first_chunk.model_dump_json()}
-
-    # 生成 tokens
-    for chunk in inference_service.generate_stream(
-        prompt=prompt,
-        max_tokens=request_data.max_tokens,
-        temperature=request_data.temperature,
-        top_p=request_data.top_p,
-        top_k=request_data.top_k,
-        stop_sequences=stop_sequences,
-        request_id=request_id,
-    ):
-        if chunk["finish_reason"] is None:
-            # 正常 token
-            stream_chunk = ChatCompletionStreamResponse(
-                id=request_id,
-                created=created,
-                model=model_name,
-                choices=[
-                    ChatCompletionStreamResponseChoice(
-                        index=0,
-                        delta=ChatCompletionStreamResponseDelta(content=chunk["token_text"]),
-                        finish_reason=None,
-                    )
-                ],
-            )
-            yield {"data": stream_chunk.model_dump_json()}
-        else:
-            # 最后一个 chunk
-            final_chunk = ChatCompletionStreamResponse(
-                id=request_id,
-                created=created,
-                model=model_name,
-                choices=[
-                    ChatCompletionStreamResponseChoice(
-                        index=0,
-                        delta=ChatCompletionStreamResponseDelta(),
-                        finish_reason=_to_openai_finish_reason(chunk["finish_reason"]),
-                    )
-                ],
-            )
-            yield {"data": final_chunk.model_dump_json()}
-
-    # 结束标记
-    yield {"data": "[DONE]"}
 
 
 async def _stream_completion(
@@ -291,21 +130,6 @@ async def _stream_completion(
 
     # 结束标记
     yield {"data": "[DONE]"}
-
-
-def _messages_to_prompt(messages: list[ChatMessage]) -> str:
-    """将消息列表转换为 prompt"""
-    prompt_parts = []
-    for msg in messages:
-        if msg.role == "system":
-            prompt_parts.append(f"System: {msg.content}")
-        elif msg.role == "user":
-            prompt_parts.append(f"User: {msg.content}")
-        elif msg.role == "assistant":
-            prompt_parts.append(f"Assistant: {msg.content}")
-
-    prompt_parts.append("Assistant:")
-    return "\n".join(prompt_parts)
 
 
 # ============================================================================
@@ -383,7 +207,7 @@ async def completions(request: CompletionRequest):
                 created=int(time.time()),
                 model=model_manager.model_name,
                 choices=choices,
-                usage=ChatCompletionResponseUsage(
+                usage=CompletionUsage(
                     prompt_tokens=total_prompt_tokens,
                     completion_tokens=total_completion_tokens,
                     total_tokens=total_prompt_tokens + total_completion_tokens,
@@ -415,7 +239,7 @@ async def completions(request: CompletionRequest):
                     finish_reason=_to_openai_finish_reason(result["finish_reason"]),
                 )
             ],
-            usage=ChatCompletionResponseUsage(
+            usage=CompletionUsage(
                 prompt_tokens=result["num_prompt_tokens"],
                 completion_tokens=result["num_generated_tokens"],
                 total_tokens=result["num_prompt_tokens"] + result["num_generated_tokens"],

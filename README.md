@@ -158,7 +158,6 @@ CLI 参数与环境变量一一对应，完整清单见 [`.env.example`](.env.ex
 | 端点 | 方法 | 说明 |
 |---|---|---|
 | `/v1/completions` | POST | 文本补全（当前唯一可用的生成接口） |
-| `/v1/chat/completions` | POST | Chat 接口，**当前停用**，直接返回 `501`（开关：`minillm/server/routes.py` 的 `ENABLE_CHAT_API`） |
 | `/v1/models` | GET | 模型列表 |
 | `/v1/models/{model_id}` | GET | 单个模型信息 |
 | `/health` | GET | 健康检查 |
@@ -174,15 +173,15 @@ CLI 参数与环境变量一一对应，完整清单见 [`.env.example`](.env.ex
 | 参数 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
 | `model` | string | 必需 | 模型名（不校验，见上） |
-| `prompt` | string \| string[] | 必需 | 输入提示（仅 completions） |
+| `prompt` | string \| string[] | 必需 | 输入提示 |
 | `max_tokens` | integer | `128` | 最大生成 token 数（1–2048） |
 | `temperature` | float | `1.0` | 采样温度（0–2.0），`0` 等价贪心 |
-| `top_p` | float | completions `0.95` / chat `1.0` | nucleus 采样（0–1.0） |
+| `top_p` | float | `0.95` | nucleus 采样（0–1.0） |
 | `top_k` | integer | `-1` | Top-K 采样，`-1` 表示禁用 |
 | `stream` | boolean | `false` | 是否 SSE 流式返回 |
 | `stop` | string \| string[] | `null` | 停止字符串，可传多个 |
 | `n` | integer | `1` | 生成数量（当前仅支持 1） |
-| `echo` | boolean | `false` | 是否回显 prompt（仅 completions） |
+| `echo` | boolean | `false` | 是否回显 prompt |
 
 **`stop` 语义**：
 
@@ -254,7 +253,7 @@ curl -X POST http://localhost:8000/stats/reset   # 清零 service 统计
 
 | 文件 | 用途 |
 |---|---|
-| `examples/simple_client.py` | 批量补全（默认）；`python examples/simple_client.py chat` 走 chat 接口（需先恢复 chat） |
+| `examples/simple_client.py` | 单条与批量补全、流式输出 |
 | `examples/http_client.py` | 最小 HTTP 客户端示例 |
 | `examples/test_server.py` | 服务端功能自测 |
 | `examples/scheduler_demo.py` | 直接使用 Engine / Scheduler 的编程示例 |
@@ -563,10 +562,6 @@ HTTP 服务当前没有暴露该开关，CPU 上运行 HTTP 服务不在支持�
 依次尝试：减小 `--max-model-len` → 减小 `--max-concurrent` / `--max-batch-tokens` →
 用 `--tp-size 2` 把权重分到两张卡 → 换更小的模型。
 
-**为什么 chat 接口返回 501？**
-`/v1/chat/completions` 存在已知问题，已整体下线（含流式），由
-`minillm/server/routes.py` 的 `ENABLE_CHAT_API` 控制；修复前请使用 `/v1/completions`。
-
 **请求里的 `model` 字段要填什么？**
 当前不校验（单模型服务），填任意值均可；响应中的 `model` 是模型目录名。
 
@@ -582,7 +577,6 @@ HTTP 服务当前没有暴露该开关，CPU 上运行 HTTP 服务不在支持�
 
 ## ⚠️ 已知限制
 
-- `/v1/chat/completions` 停用（见常见问题）；
 - Docker 部署未维护、暂不可用（见[部署](#-部署)）；
 - 服务端只加载一个模型，且**没有任何鉴权**——请勿直接暴露到公网，需自行在反代层加认证；
 - 张量并行仅支持 Qwen1，且 NCCL 路径尚未在真实多卡环境验证（gloo 单卡模拟已验证控制流）；
@@ -591,7 +585,6 @@ HTTP 服务当前没有暴露该开关，CPU 上运行 HTTP 服务不在支持�
 
 ## 🗺️ 路线图
 
-- 修复并重新开放 Chat Completions 接口；
 - 认证中间件与请求限流；
 - 多模型管理与热加载；
 - Chunked Prefill（降低长 prompt 首 token 延迟）、Prefix Caching（公共前缀复用）；

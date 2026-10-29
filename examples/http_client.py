@@ -13,11 +13,10 @@ client = openai.OpenAI(
     http_client=httpx.Client(trust_env=False),
 )
 
-# # Chat Completion（当前停用：/v1/chat/completions 返回 501，待修复后再启用）
-# response = client.chat.completions.create(
+# Completion（服务端只提供 /v1/completions）
+# response = client.completions.create(
 #     model="qwen",
-#     messages=[
-#         {"role": "system", "content": "You are a Japanese translator."},
+#     prompt="Translate to Japanese: Hello, how are you?",
 #         {"role": "user", "content": "中国的首都是什么？"},
 #     ],
 #     max_tokens=100,
@@ -27,17 +26,16 @@ client = openai.OpenAI(
 # print(response.choices[0].message.content)
 # print("#" * 60)
 
-# 流式输出（同样是 chat 接口，当前停用中）
-# stream = client.chat.completions.create(
+# 流式输出
+# stream = client.completions.create(
 #     model="qwen",
-#     messages=[{"role": "user", "content": "中国的首都是"}],
+#     prompt="中国的首都是",
 #     stream=True,
 #     temperature=0.0,
 # )
 
 # for chunk in stream:
-#     if chunk.choices[0].delta.content:
-#         print(chunk.choices[0].delta.content, end="")
+#     print(chunk.choices[0].text, end="")
 # print("\n" + "#" * 60)
 
 # # Completion

@@ -39,65 +39,16 @@ class TestServerImports:
     def test_import_schemas(self):
         """测试导入 schemas 模块"""
         from minillm.server.schemas import (
-            ChatCompletionRequest,
-            ChatCompletionResponse,
             CompletionRequest,
             CompletionResponse,
         )
 
-        assert ChatCompletionRequest is not None
-        assert ChatCompletionResponse is not None
         assert CompletionRequest is not None
         assert CompletionResponse is not None
 
 
 class TestServerSchemas:
     """测试 Pydantic schemas"""
-
-    def test_chat_completion_request(self):
-        """测试 ChatCompletionRequest schema"""
-        from minillm.server.schemas import ChatCompletionRequest, ChatMessage
-
-        request = ChatCompletionRequest(
-            model="test",
-            messages=[
-                ChatMessage(role="user", content="Hello"),
-            ],
-        )
-
-        assert request.model == "test"
-        assert len(request.messages) == 1
-        assert request.messages[0].role == "user"
-        assert request.messages[0].content == "Hello"
-        assert request.max_tokens == 128  # 默认值
-
-    def test_chat_completion_request_validation(self):
-        """测试 ChatCompletionRequest 参数验证"""
-        from minillm.server.schemas import ChatCompletionRequest, ChatMessage
-
-        # 无效的 temperature
-        with pytest.raises(ValueError):
-            ChatCompletionRequest(
-                model="test",
-                messages=[ChatMessage(role="user", content="Hi")],
-                temperature=-1,
-            )
-
-        # 无效的 top_p
-        with pytest.raises(ValueError):
-            ChatCompletionRequest(
-                model="test",
-                messages=[ChatMessage(role="user", content="Hi")],
-                top_p=1.5,
-            )
-
-        # 无效的 max_tokens
-        with pytest.raises(ValueError):
-            ChatCompletionRequest(
-                model="test",
-                messages=[ChatMessage(role="user", content="Hi")],
-                max_tokens=0,
-            )
 
     def test_completion_request(self):
         """测试 CompletionRequest schema"""
@@ -175,41 +126,6 @@ class TestStopSequenceEncoding:
         _encode_stop_sequences("stop", RecordingTokenizer())
 
         assert calls == [False]
-
-
-class TestChatAPIDisabled:
-    """chat 接口当前整体停用（见 routes.ENABLE_CHAT_API），确保不会被误用"""
-
-    @staticmethod
-    def _request(stream: bool = False):
-        from minillm.server.schemas import ChatCompletionRequest, ChatMessage
-
-        return ChatCompletionRequest(
-            model="test",
-            messages=[ChatMessage(role="user", content="Hello")],
-            stream=stream,
-        )
-
-    def test_switch_is_off(self):
-        """默认应处于停用状态，接口恢复时把开关改成 True 即可"""
-        from minillm.server.routes import ENABLE_CHAT_API
-
-        assert ENABLE_CHAT_API is False
-
-    def test_handler_returns_501(self):
-        """非流式与流式都应直接返回 501，而不是进入生成流程"""
-        import asyncio
-
-        from fastapi import HTTPException
-
-        from minillm.server.routes import chat_completions
-
-        for stream in (False, True):
-            with pytest.raises(HTTPException) as excinfo:
-                asyncio.run(chat_completions(self._request(stream=stream)))
-
-            assert excinfo.value.status_code == 501
-            assert "/v1/completions" in excinfo.value.detail
 
 
 class TestAppState:

@@ -8,87 +8,47 @@
 import openai
 
 
-def test_chat_completion():
-    """测试 Chat Completion API
-
-    注意：chat 接口当前整体停用（返回 501），待修复后再启用。
-    """
-    print("\n" + "=" * 60)
-    print("测试 Chat Completion API")
-    print("=" * 60)
-
-    client = openai.OpenAI(
-        base_url="http://localhost:8000/v1",
-        api_key="dummy",
-    )
-
-    response = client.chat.completions.create(
-        model="qwen",
-        messages=[
-            {"role": "system", "content": "You are a helpful assistant."},
-            {"role": "user", "content": "What is 2+2?"},
-        ],
-        max_tokens=50,
-        temperature=0.7,
-    )
-
-    print(f"Response: {response.choices[0].message.content}")
-    print(f"Tokens: {response.usage.completion_tokens}")
-
-
-def test_chat_completion_stream():
-    """测试流式 Chat Completion
-
-    注意：chat 接口当前整体停用（返回 501），待修复后再启用。
-    """
-    print("\n" + "=" * 60)
-    print("测试流式 Chat Completion")
-    print("=" * 60)
-
-    client = openai.OpenAI(
-        base_url="http://localhost:8000/v1",
-        api_key="dummy",
-    )
-
-    print("Response: ", end="", flush=True)
-
-    stream = client.chat.completions.create(
-        model="qwen",
-        messages=[
-            {"role": "user", "content": "Write a short poem about coding."},
-        ],
-        max_tokens=100,
-        temperature=0.8,
-        stream=True,
-    )
-
-    for chunk in stream:
-        if chunk.choices[0].delta.content:
-            print(chunk.choices[0].delta.content, end="", flush=True)
-
-    print("\n")
-
-
 def test_completion():
-    """测试 Completion API"""
+    """测试非流式生成"""
     print("\n" + "=" * 60)
     print("测试 Completion API")
     print("=" * 60)
 
-    client = openai.OpenAI(
-        base_url="http://localhost:8000/v1",
-        api_key="dummy",
-    )
+    client = openai.OpenAI(base_url="http://localhost:8000/v1", api_key="dummy")
 
     response = client.completions.create(
         model="qwen",
-        prompt="Once upon a time",
+        prompt="Q: What is 2+2?\nA:",
         max_tokens=50,
         temperature=0.7,
     )
 
     print(f"Response: {response.choices[0].text}")
     print(f"Tokens: {response.usage.completion_tokens}")
+
+
+def test_completion_stream():
+    """测试流式生成"""
+    print("\n" + "=" * 60)
+    print("测试流式 Completion")
+    print("=" * 60)
+
+    client = openai.OpenAI(base_url="http://localhost:8000/v1", api_key="dummy")
+
+    print("Response: ", end="", flush=True)
+
+    stream = client.completions.create(
+        model="qwen",
+        prompt="Write a short poem about coding.\n",
+        max_tokens=100,
+        temperature=0.8,
+        stream=True,
+    )
+
+    for chunk in stream:
+        print(chunk.choices[0].text, end="", flush=True)
+
+    print("\n")
 
 
 def test_health_check():
@@ -157,11 +117,8 @@ def main():
         test_models_list()
 
         # API 测试
-        # chat 接口当前停用（见 minillm/server/routes.py 的 ENABLE_CHAT_API），
-        # 恢复后再把下面两行打开
-        # test_chat_completion()
-        # test_chat_completion_stream()
         test_completion()
+        test_completion_stream()
 
         # 统计信息
         test_stats()

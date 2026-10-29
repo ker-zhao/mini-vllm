@@ -2,7 +2,7 @@
 HTTP API 集成测试
 
 使用 FastAPI TestClient 测试完整的 HTTP API 功能，包括：
-- 基础功能：health check, models list, completion, chat
+- 基础功能：health check, models list, completion
 - API 一致性：验证 API 输出与直接调用 Engine 的一致性
 - 流式输出：测试 streaming 功能
 - 错误处理：参数验证、边界条件
@@ -19,11 +19,6 @@ import torch
 
 from minillm import Engine, SchedulerConfig
 from minillm.sequence import GenerationRequest
-from minillm.server.routes import ENABLE_CHAT_API
-
-# chat 接口当前整体停用（minillm/server/routes.py 的 ENABLE_CHAT_API=False）：
-# 停用期间聊天相关用例自动跳过，接口恢复后无需改动即可继续生效。
-chat_api_required = pytest.mark.skipif(not ENABLE_CHAT_API, reason="Chat API 已停用")
 
 # Baseline 结果缓存目录（文件名带模型 key，两个模型各自缓存）
 BASELINE_CACHE_DIR = "/tmp"
@@ -180,30 +175,6 @@ class TestAPIBasicFunctionality:
 
         print(f"✓ Completion: {result['choices'][0]['text'][:50]}")
 
-    @chat_api_required
-    def test_chat_completion_basic(self, http_test_client):
-        """测试基础 Chat Completion"""
-        response = http_test_client.post(
-            "/v1/chat/completions",
-            json={
-                "model": "qwen",
-                "messages": [
-                    {"role": "system", "content": "You are a helpful assistant."},
-                    {"role": "user", "content": "Say hello"},
-                ],
-                "max_tokens": 20,
-                "temperature": 0.7,
-            },
-        )
-
-        assert response.status_code == 200
-        result = response.json()
-        assert result["choices"][0]["message"]["content"] is not None
-        assert len(result["choices"][0]["message"]["content"]) > 0
-        assert result["usage"]["completion_tokens"] > 0
-
-        print(f"✓ Chat Completion: {result['choices'][0]['message']['content'][:50]}")
-
     def test_stats_endpoint(self, http_test_client):
         """测试统计信息端点"""
         response = http_test_client.get("/stats")
@@ -349,48 +320,6 @@ class TestAPIStreaming:
 
         print(f"✓ 流式输出: 收到 {len(chunks)} 个 chunks")
 
-    @chat_api_required
-    def test_streaming_chat_completion(self, http_test_client):
-        """测试流式 Chat Completion"""
-        response = http_test_client.post(
-            "/v1/chat/completions",
-            json={
-                "model": "qwen",
-                "messages": [
-                    {"role": "user", "content": "Count from 1 to 3"},
-                ],
-                "max_tokens": 30,
-                "temperature": 0.7,
-                "stream": True,
-            },
-        )
-
-        assert response.status_code == 200
-
-        content = response.content.decode("utf-8")
-        lines = content.strip().split("\n")
-
-        chunks = []
-        for line in lines:
-            if line.startswith("data: "):
-                data = line[6:]
-                if data != "[DONE]":
-                    chunks.append(data)
-
-        assert len(chunks) > 0
-
-        print(f"✓ 流式 Chat: 收到 {len(chunks)} 个 chunks")
-
-
-# ============================================================
-# 测试类：错误处理
-# ============================================================
-
-
-@pytest.mark.slow
-class TestAPIErrorHandling:
-    """测试 API 错误处理"""
-
     def test_invalid_max_tokens(self, http_test_client):
         """测试无效的 max_tokens"""
         response = http_test_client.post(
@@ -435,47 +364,6 @@ class TestAPIErrorHandling:
         assert response.status_code == 422
 
         print("✓ 无效 top_p 被正确拒绝")
-
-    @chat_api_required
-    def test_empty_messages(self, http_test_client):
-        """测试空消息列表"""
-        response = http_test_client.post(
-            "/v1/chat/completions",
-            json={
-                "model": "qwen",
-                "messages": [],
-            },
-        )
-
-        assert response.status_code == 422
-
-        print("✓ 空消息列表被正确拒绝")
-
-    @pytest.mark.skipif(ENABLE_CHAT_API, reason="Chat API 已恢复，无需检查停用行为")
-    def test_chat_api_disabled(self, http_test_client):
-        """停用期间 chat 接口应返回 501，并提示改用 /v1/completions"""
-        response = http_test_client.post(
-            "/v1/chat/completions",
-            json={
-                "model": "qwen",
-                "messages": [{"role": "user", "content": "Hello"}],
-            },
-        )
-
-        assert response.status_code == 501
-        assert "/v1/completions" in response.json()["detail"]
-
-        print("✓ Chat API 当前已停用（501）")
-
-
-# ============================================================
-# 测试类：高级功能
-# ============================================================
-
-
-@pytest.mark.slow
-class TestAPIAdvanced:
-    """测试高级功能"""
 
     def test_batch_completion(self, http_test_client):
         """测试批量 Completion"""
