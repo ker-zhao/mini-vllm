@@ -5,29 +5,12 @@ import torch
 
 from minillm.attention.paged_attention_naive import paged_attention_naive
 from minillm.attention.paged_attention_unified import paged_attention_triton_unified
+from tests.attention.conftest import make_cu_seqlens
 
 pytestmark = pytest.mark.skipif(
     not torch.cuda.is_available(),
     reason="CUDA not available",
 )
-
-
-def make_cu_seqlens(batch_size: int, num_tokens_per_seq: list[int], device) -> torch.Tensor:
-    """
-    构造 cu_seqlens tensor。
-
-    Args:
-        batch_size: batch 大小
-        num_tokens_per_seq: 每个序列的 token 数量列表
-        device: 设备
-
-    Returns:
-        cu_seqlens: shape [batch_size + 1]
-    """
-    cu_seqlens = torch.zeros(batch_size + 1, dtype=torch.int32, device=device)
-    for i in range(batch_size):
-        cu_seqlens[i + 1] = cu_seqlens[i] + num_tokens_per_seq[i]
-    return cu_seqlens
 
 
 def test_unified_attention_decode():
@@ -71,7 +54,6 @@ def test_unified_attention_decode():
     cu_seqlens = make_cu_seqlens(batch_size, [1, 1, 1, 1], device)
 
     scale = 1.0 / (head_dim**0.5)
-    num_kv_groups = num_heads // num_kv_heads
 
     # 运行 unified attention
     output_unified = paged_attention_triton_unified(
@@ -85,7 +67,6 @@ def test_unified_attention_decode():
         cu_seqlens,
         block_size,
         scale,
-        num_kv_groups,
     )
 
     # 运行 naive 实现作为参考
@@ -100,7 +81,6 @@ def test_unified_attention_decode():
         cu_seqlens,
         block_size,
         scale,
-        num_kv_groups,
     )
 
     # 验证输出形状
@@ -157,7 +137,6 @@ def test_unified_attention_prefill():
     cu_seqlens = make_cu_seqlens(batch_size, seq_lens, device)
 
     scale = 1.0 / (head_dim**0.5)
-    num_kv_groups = num_heads // num_kv_heads
 
     # 运行 unified attention
     output_unified = paged_attention_triton_unified(
@@ -171,7 +150,6 @@ def test_unified_attention_prefill():
         cu_seqlens,
         block_size,
         scale,
-        num_kv_groups,
     )
 
     # 运行 naive 实现作为参考
@@ -186,7 +164,6 @@ def test_unified_attention_prefill():
         cu_seqlens,
         block_size,
         scale,
-        num_kv_groups,
     )
 
     # 验证输出形状
@@ -244,7 +221,6 @@ def test_unified_attention_mixed_batch():
     cu_seqlens = make_cu_seqlens(batch_size, seq_lens, device)
 
     scale = 1.0 / (head_dim**0.5)
-    num_kv_groups = num_heads // num_kv_heads
 
     # 运行 unified attention
     output_unified = paged_attention_triton_unified(
@@ -258,7 +234,6 @@ def test_unified_attention_mixed_batch():
         cu_seqlens,
         block_size,
         scale,
-        num_kv_groups,
     )
 
     # 运行 naive 实现作为参考
@@ -273,7 +248,6 @@ def test_unified_attention_mixed_batch():
         cu_seqlens,
         block_size,
         scale,
-        num_kv_groups,
     )
 
     # 验证输出形状
@@ -326,7 +300,6 @@ def test_unified_attention_gqa():
     cu_seqlens = make_cu_seqlens(batch_size, [1, 1], device)
 
     scale = 1.0 / (head_dim**0.5)
-    num_kv_groups = num_heads // num_kv_heads
 
     # 运行 unified attention
     output_unified = paged_attention_triton_unified(
@@ -340,7 +313,6 @@ def test_unified_attention_gqa():
         cu_seqlens,
         block_size,
         scale,
-        num_kv_groups,
     )
 
     # 运行 naive 实现作为参考
@@ -355,7 +327,6 @@ def test_unified_attention_gqa():
         cu_seqlens,
         block_size,
         scale,
-        num_kv_groups,
     )
 
     # 验证输出形状

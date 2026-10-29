@@ -65,25 +65,6 @@ def test_request_num_prompt_tokens():
     assert request_none.num_prompt_tokens == 0
 
 
-def test_request_is_prefill():
-    """测试 is_prefill 属性"""
-    request = GenerationRequest(
-        prompt="Test",
-        prompt_token_ids=torch.tensor([1, 2, 3, 4, 5]),
-        num_computed_tokens=0,
-    )
-    assert request.is_prefill is True
-
-    request.num_computed_tokens = 3
-    assert request.is_prefill is True
-
-    request.num_computed_tokens = 5
-    assert request.is_prefill is False
-
-    request.num_computed_tokens = 7  # 已经在生成阶段
-    assert request.is_prefill is False
-
-
 def test_request_comparison_priority():
     """测试请求优先级比较"""
     req1 = GenerationRequest(

@@ -281,7 +281,6 @@ class Qwen3_5Attention(nn.Module):
             cu_seqlens=cu_seqlens,
             block_size=layer_key_cache.shape[1],  # block_size
             scale=self.scaling,
-            num_kv_groups=self.num_key_value_groups,
         )  # [num_tokens, num_heads, head_dim]
 
         # 重塑为 [num_tokens, num_heads * head_dim]

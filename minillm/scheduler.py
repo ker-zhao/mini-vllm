@@ -112,14 +112,12 @@ class SchedulerOutput:
         num_prefill_tokens: Prefill 阶段的总 token 数
         num_decode_tokens: Decode 阶段的总 token 数
         ignored_requests: 本轮未被调度的 waiting 请求（因资源限制）
-        finished_request_ids: 本轮完成的请求 ID 列表
     """
 
     scheduled_requests: list[ScheduledRequest]
     num_prefill_tokens: int = 0
     num_decode_tokens: int = 0
     ignored_requests: list[str] = field(default_factory=list)
-    finished_request_ids: list[str] = field(default_factory=list)
 
     @property
     def num_scheduled_requests(self) -> int:
@@ -577,9 +575,3 @@ class Scheduler:
     def get_block_manager(self) -> BlockManager | None:
         """获取 BlockManager 实例"""
         return self.block_manager
-
-    def get_num_free_blocks(self) -> int:
-        """获取空闲 block 数量"""
-        if self.block_manager is None:
-            return 0
-        return len(self.block_manager.free_blocks)

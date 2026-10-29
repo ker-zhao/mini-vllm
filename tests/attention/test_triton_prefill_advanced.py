@@ -14,22 +14,13 @@ import pytest
 import torch
 
 from minillm.attention.paged_attention_naive import paged_attention_naive
-from minillm.attention.paged_attention_triton import (
-    paged_attention_triton,
-)
+from minillm.attention.paged_attention_triton import paged_attention_triton
+from tests.attention.conftest import make_cu_seqlens
 
 pytestmark = pytest.mark.skipif(
     not torch.cuda.is_available(),
     reason="CUDA not available",
 )
-
-
-def make_cu_seqlens(batch_size: int, num_tokens_per_seq: list[int], device) -> torch.Tensor:
-    """构造 cu_seqlens tensor."""
-    cu_seqlens = torch.zeros(batch_size + 1, dtype=torch.int32, device=device)
-    for i in range(batch_size):
-        cu_seqlens[i + 1] = cu_seqlens[i] + num_tokens_per_seq[i]
-    return cu_seqlens
 
 
 class TestPrefillBoundaryConditions:
@@ -43,7 +34,6 @@ class TestPrefillBoundaryConditions:
         num_kv_heads = 4
         head_dim = 64
         block_size = 16
-        num_kv_groups = num_heads // num_kv_heads
 
         # 只有 1 个 token
         num_tokens = 1
@@ -72,7 +62,6 @@ class TestPrefillBoundaryConditions:
             cu_seqlens,
             block_size,
             scale,
-            num_kv_groups,
         )
 
         # Naive 实现
@@ -87,7 +76,6 @@ class TestPrefillBoundaryConditions:
             cu_seqlens,
             block_size,
             scale,
-            num_kv_groups,
         )
 
         # Triton kernel 的浮点误差略大，使用更宽松的容差
@@ -101,7 +89,6 @@ class TestPrefillBoundaryConditions:
         num_kv_heads = 8
         head_dim = 64
         block_size = 16
-        num_kv_groups = 1
 
         # 恰好 16 个 tokens
         num_tokens = 16
@@ -129,7 +116,6 @@ class TestPrefillBoundaryConditions:
             cu_seqlens,
             block_size,
             scale,
-            num_kv_groups,
         )
 
         output_naive = paged_attention_naive(
@@ -143,7 +129,6 @@ class TestPrefillBoundaryConditions:
             cu_seqlens,
             block_size,
             scale,
-            num_kv_groups,
         )
 
         # Triton kernel 的浮点误差略大，使用更宽松的容差
@@ -157,7 +142,6 @@ class TestPrefillBoundaryConditions:
         num_kv_heads = 4
         head_dim = 64
         block_size = 16
-        num_kv_groups = num_heads // num_kv_heads
 
         # 50 个 tokens，跨越 4 个 blocks
         num_tokens = 50
@@ -185,7 +169,6 @@ class TestPrefillBoundaryConditions:
             cu_seqlens,
             block_size,
             scale,
-            num_kv_groups,
         )
 
         output_naive = paged_attention_naive(
@@ -199,7 +182,6 @@ class TestPrefillBoundaryConditions:
             cu_seqlens,
             block_size,
             scale,
-            num_kv_groups,
         )
 
         # Triton kernel 的浮点误差略大，使用更宽松的容差
@@ -213,7 +195,6 @@ class TestPrefillBoundaryConditions:
         num_kv_heads = 8
         head_dim = 128
         block_size = 16
-        num_kv_groups = 1
 
         # 128 个 tokens，跨越 8 个 blocks
         num_tokens = 128
@@ -241,7 +222,6 @@ class TestPrefillBoundaryConditions:
             cu_seqlens,
             block_size,
             scale,
-            num_kv_groups,
         )
 
         output_naive = paged_attention_naive(
@@ -255,7 +235,6 @@ class TestPrefillBoundaryConditions:
             cu_seqlens,
             block_size,
             scale,
-            num_kv_groups,
         )
 
         # Triton kernel 的浮点误差略大，使用更宽松的容差
@@ -273,7 +252,6 @@ class TestPrefillWithContext:
         num_kv_heads = 4
         head_dim = 64
         block_size = 16
-        num_kv_groups = num_heads // num_kv_heads
 
         # 准备历史数据：已有 5 个 tokens
         key_cache = torch.randn(10, block_size, num_kv_heads, head_dim, device=device)
@@ -302,7 +280,6 @@ class TestPrefillWithContext:
             cu_seqlens,
             block_size,
             scale,
-            num_kv_groups,
         )
 
         output_naive = paged_attention_naive(
@@ -316,7 +293,6 @@ class TestPrefillWithContext:
             cu_seqlens,
             block_size,
             scale,
-            num_kv_groups,
         )
 
         # Triton kernel 的浮点误差略大，使用更宽松的容差
@@ -330,7 +306,6 @@ class TestPrefillWithContext:
         num_kv_heads = 8
         head_dim = 128
         block_size = 16
-        num_kv_groups = 1
 
         # 已有 48 个 tokens（3 个完整的 blocks）
         key_cache = torch.randn(10, block_size, num_kv_heads, head_dim, device=device)
@@ -359,7 +334,6 @@ class TestPrefillWithContext:
             cu_seqlens,
             block_size,
             scale,
-            num_kv_groups,
         )
 
         output_naive = paged_attention_naive(
@@ -373,7 +347,6 @@ class TestPrefillWithContext:
             cu_seqlens,
             block_size,
             scale,
-            num_kv_groups,
         )
 
         # Triton kernel 的浮点误差略大，使用更宽松的容差
@@ -387,7 +360,6 @@ class TestPrefillWithContext:
         num_kv_heads = 4
         head_dim = 64
         block_size = 16
-        num_kv_groups = num_heads // num_kv_heads
 
         # context_len = 15（block 0 未满）
         key_cache = torch.randn(10, block_size, num_kv_heads, head_dim, device=device)
@@ -416,7 +388,6 @@ class TestPrefillWithContext:
             cu_seqlens,
             block_size,
             scale,
-            num_kv_groups,
         )
 
         output_naive = paged_attention_naive(
@@ -430,7 +401,6 @@ class TestPrefillWithContext:
             cu_seqlens,
             block_size,
             scale,
-            num_kv_groups,
         )
 
         # Triton kernel 的浮点误差略大，使用更宽松的容差
@@ -448,7 +418,6 @@ class TestPrefillBatchMixed:
         num_kv_heads = 4
         head_dim = 64
         block_size = 16
-        num_kv_groups = num_heads // num_kv_heads
 
         # 3 个序列：5, 20, 10 个 tokens
         seq_lens = [5, 20, 10]
@@ -485,7 +454,6 @@ class TestPrefillBatchMixed:
             cu_seqlens,
             block_size,
             scale,
-            num_kv_groups,
         )
 
         output_naive = paged_attention_naive(
@@ -499,7 +467,6 @@ class TestPrefillBatchMixed:
             cu_seqlens,
             block_size,
             scale,
-            num_kv_groups,
         )
 
         # Triton kernel 的浮点误差略大，使用更宽松的容差
@@ -513,7 +480,6 @@ class TestPrefillBatchMixed:
         num_kv_heads = 8
         head_dim = 64
         block_size = 16
-        num_kv_groups = 1
 
         # 3 个序列，每个有不同的历史 context
         seq_lens = [10, 15, 8]
@@ -551,7 +517,6 @@ class TestPrefillBatchMixed:
             cu_seqlens,
             block_size,
             scale,
-            num_kv_groups,
         )
 
         output_naive = paged_attention_naive(
@@ -565,7 +530,6 @@ class TestPrefillBatchMixed:
             cu_seqlens,
             block_size,
             scale,
-            num_kv_groups,
         )
 
         # Triton kernel 的浮点误差略大，使用更宽松的容差
@@ -583,7 +547,6 @@ class TestPrefillGQA:
         num_kv_heads = 8
         head_dim = 64
         block_size = 16
-        num_kv_groups = num_heads // num_kv_heads
 
         num_tokens = 20
         query = torch.randn(num_tokens, num_heads, head_dim, device=device)
@@ -610,7 +573,6 @@ class TestPrefillGQA:
             cu_seqlens,
             block_size,
             scale,
-            num_kv_groups,
         )
 
         output_naive = paged_attention_naive(
@@ -624,7 +586,6 @@ class TestPrefillGQA:
             cu_seqlens,
             block_size,
             scale,
-            num_kv_groups,
         )
 
         # Triton kernel 的浮点误差略大，使用更宽松的容差
@@ -638,7 +599,6 @@ class TestPrefillGQA:
         num_kv_heads = 16
         head_dim = 128
         block_size = 16
-        num_kv_groups = 1
 
         num_tokens = 30
         query = torch.randn(num_tokens, num_heads, head_dim, device=device)
@@ -665,7 +625,6 @@ class TestPrefillGQA:
             cu_seqlens,
             block_size,
             scale,
-            num_kv_groups,
         )
 
         output_naive = paged_attention_naive(
@@ -679,7 +638,6 @@ class TestPrefillGQA:
             cu_seqlens,
             block_size,
             scale,
-            num_kv_groups,
         )
 
         # Triton kernel 的浮点误差略大，使用更宽松的容差
@@ -697,7 +655,6 @@ class TestPrefillCausalMask:
         num_kv_heads = 4
         head_dim = 32
         block_size = 16
-        num_kv_groups = 1
 
         num_tokens = 8
         # 使用特殊的数据模式来验证 causal mask
@@ -725,7 +682,6 @@ class TestPrefillCausalMask:
             cu_seqlens,
             block_size,
             scale,
-            num_kv_groups,
         )
 
         output_naive = paged_attention_naive(
@@ -739,7 +695,6 @@ class TestPrefillCausalMask:
             cu_seqlens,
             block_size,
             scale,
-            num_kv_groups,
         )
 
         # Triton kernel 的浮点误差略大，使用更宽松的容差
@@ -753,7 +708,6 @@ class TestPrefillCausalMask:
         num_kv_heads = 8
         head_dim = 64
         block_size = 16
-        num_kv_groups = 1
 
         # 已有 10 个 tokens，现在 prefill 8 个新 tokens
         key_cache = torch.randn(10, block_size, num_kv_heads, head_dim, device=device)
@@ -781,7 +735,6 @@ class TestPrefillCausalMask:
             cu_seqlens,
             block_size,
             scale,
-            num_kv_groups,
         )
 
         output_naive = paged_attention_naive(
@@ -795,7 +748,6 @@ class TestPrefillCausalMask:
             cu_seqlens,
             block_size,
             scale,
-            num_kv_groups,
         )
 
         # Triton kernel 的浮点误差略大，使用更宽松的容差
@@ -814,7 +766,6 @@ class TestPrefillDtype:
         num_kv_heads = 4
         head_dim = 64
         block_size = 16
-        num_kv_groups = num_heads // num_kv_heads
 
         num_tokens = 20
         query = torch.randn(num_tokens, num_heads, head_dim, device=device, dtype=dtype)
@@ -843,7 +794,6 @@ class TestPrefillDtype:
             cu_seqlens,
             block_size,
             scale,
-            num_kv_groups,
         )
 
         output_naive = paged_attention_naive(
@@ -857,7 +807,6 @@ class TestPrefillDtype:
             cu_seqlens,
             block_size,
             scale,
-            num_kv_groups,
         )
 
         # float16 需要更宽松的精度
@@ -878,7 +827,6 @@ class TestPrefillStressTest:
         num_kv_heads = 4
         head_dim = 64
         block_size = 16
-        num_kv_groups = num_heads // num_kv_heads
 
         # 8 个序列，每个 15-25 个 tokens
         seq_lens = [15, 20, 18, 22, 16, 25, 19, 17]
@@ -920,7 +868,6 @@ class TestPrefillStressTest:
             cu_seqlens,
             block_size,
             scale,
-            num_kv_groups,
         )
 
         output_naive = paged_attention_naive(
@@ -934,7 +881,6 @@ class TestPrefillStressTest:
             cu_seqlens,
             block_size,
             scale,
-            num_kv_groups,
         )
 
         # Triton kernel 的浮点误差略大，使用更宽松的容差
@@ -948,7 +894,6 @@ class TestPrefillStressTest:
         num_kv_heads = 8
         head_dim = 128
         block_size = 16
-        num_kv_groups = 1
 
         # 混合：1 个很短，2 个中等，1 个很长
         seq_lens = [1, 30, 25, 80]
@@ -986,7 +931,6 @@ class TestPrefillStressTest:
             cu_seqlens,
             block_size,
             scale,
-            num_kv_groups,
         )
 
         output_naive = paged_attention_naive(
@@ -1000,7 +944,6 @@ class TestPrefillStressTest:
             cu_seqlens,
             block_size,
             scale,
-            num_kv_groups,
         )
 
         # Triton kernel 的浮点误差略大，使用更宽松的容差

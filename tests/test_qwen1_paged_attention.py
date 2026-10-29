@@ -596,7 +596,6 @@ class TestQwenAttentionEquivalence:
             cu_seqlens=cu_seqlens,
             block_size=block_size,
             scale=scaling,
-            num_kv_groups=1,
         )
 
         # 5. Reshape 和投影

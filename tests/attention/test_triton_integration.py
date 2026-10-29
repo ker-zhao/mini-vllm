@@ -72,7 +72,6 @@ class TestBlockManagerIntegration:
         key_cache, value_cache = block_manager.get_physical_kv_cache(layer_idx)
 
         scale = 1.0 / (head_dim**0.5)
-        num_kv_groups = 1  # MHA
 
         # 使用 Triton kernel 计算并写入 cache
         output_triton = paged_attention_triton(
@@ -86,7 +85,6 @@ class TestBlockManagerIntegration:
             cu_seqlens=cu_seqlens,
             block_size=block_size,
             scale=scale,
-            num_kv_groups=num_kv_groups,
         )
 
         # 验证输出形状
@@ -107,7 +105,6 @@ class TestBlockManagerIntegration:
             cu_seqlens=cu_seqlens,
             block_size=block_size,
             scale=scale,
-            num_kv_groups=num_kv_groups,
         )
 
         # 验证输出接近
@@ -172,7 +169,6 @@ class TestBlockManagerIntegration:
                 cu_seqlens=cu_seqlens,
                 block_size=block_size,
                 scale=scale,
-                num_kv_groups=1,
             )
             outputs.append(output)
 
@@ -293,7 +289,6 @@ class TestKVCacheLifecycle:
             cu_seqlens=cu_seqlens_prefill,
             block_size=block_size,
             scale=scale,
-            num_kv_groups=1,
         )
 
         assert output_prefill.shape == (prefill_len, num_heads, head_dim)
@@ -317,7 +312,6 @@ class TestKVCacheLifecycle:
             cu_seqlens=cu_seqlens_decode1,
             block_size=block_size,
             scale=scale,
-            num_kv_groups=1,
         )
 
         assert output_decode1.shape == (1, num_heads, head_dim)
@@ -341,7 +335,6 @@ class TestKVCacheLifecycle:
             cu_seqlens=cu_seqlens_decode2,
             block_size=block_size,
             scale=scale,
-            num_kv_groups=1,
         )
 
         assert output_decode2.shape == (1, num_heads, head_dim)
@@ -424,7 +417,6 @@ class TestKVCacheLifecycle:
             cu_seqlens=cu_seqlens,
             block_size=block_size,
             scale=scale,
-            num_kv_groups=1,
         )
 
         assert output.shape == (total_tokens, num_heads, head_dim)
@@ -513,7 +505,6 @@ class TestMultiRoundDialogue:
                     cu_seqlens=cu_seqlens,
                     block_size=block_size,
                     scale=scale,
-                    num_kv_groups=1,
                 )
 
                 assert output.shape == (new_tokens, num_heads, head_dim)
@@ -587,7 +578,6 @@ class TestAccuracyComparison:
             cu_seqlens=cu_seqlens,
             block_size=block_size,
             scale=scale,
-            num_kv_groups=1,
         )
 
         # Naive 实现
@@ -604,7 +594,6 @@ class TestAccuracyComparison:
             cu_seqlens=cu_seqlens,
             block_size=block_size,
             scale=scale,
-            num_kv_groups=1,
         )
 
         # 验证输出

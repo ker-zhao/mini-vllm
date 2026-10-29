@@ -701,7 +701,6 @@ def paged_attention_triton(
     cu_seqlens: torch.Tensor,
     block_size: int,
     scale: float,
-    num_kv_groups: int = 1,
 ) -> torch.Tensor:
     """
     Triton kernel 实现的 Paged Attention.
@@ -715,6 +714,9 @@ def paged_attention_triton(
        - Decode: 使用 Triton decode kernel
        - Prefill: 回退到 naive 实现（不再重复写入）
 
+    GQA 的 head 分组由 kernel 从张量形状自行推出（``num_heads // num_kv_heads``），
+    因此这里不需要额外的 ``num_kv_groups`` 参数。
+
     Args:
         query: Query tensor, shape [num_tokens, num_heads, head_dim]
         key: 新计算的 Key tensor, shape [num_tokens, num_kv_heads, head_dim]
@@ -726,7 +728,6 @@ def paged_attention_triton(
         cu_seqlens: 累积序列长度, shape [batch_size + 1]
         block_size: 每个 block 的 token 数
         scale: Attention scale factor (通常是 1/sqrt(head_dim))
-        num_kv_groups: 每个 KV head 对应的 Q heads 数量（用于 GQA）
 
     Returns:
         Attention output, shape [num_tokens, num_heads, head_dim]

@@ -76,11 +76,6 @@ class GenerationRequest:
             return 0
         return len(self.prompt_token_ids)
 
-    @property
-    def is_prefill(self) -> bool:
-        """是否处于 prefill 阶段（还未计算完 prompt）"""
-        return self.num_computed_tokens < self.num_prompt_tokens
-
     def matched_stop_length(self, generated_token_ids: list[int]) -> int:
         """检查生成序列的尾部是否匹配某个停止序列
 
@@ -199,32 +194,3 @@ class Sequence:
         """
         if n > 0:
             self.stop_token_len = n
-
-    def get_len(self) -> int:
-        """
-        获取序列总长度（prompt + generated）
-
-        这个方法用于 paged attention 计算需要的 block 数量。
-        等价于 num_total_tokens，但更明确地表达用途。
-
-        Returns:
-            序列的总 token 数
-        """
-        return self.num_total_tokens
-
-    def get_num_blocks(self, block_size: int) -> int:
-        """
-        计算序列需要的 block 数量
-
-        Args:
-            block_size: 每个 block 的 token 数
-
-        Returns:
-            需要的 block 数量（向上取整）
-
-        Example:
-            >>> seq.get_len() = 35, block_size = 16
-            >>> seq.get_num_blocks(16) = 3  # 需要 3 个 blocks
-        """
-        total_len = self.get_len()
-        return (total_len + block_size - 1) // block_size

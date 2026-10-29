@@ -101,7 +101,6 @@ class TestQwenAttentionWithTriton:
             cu_seqlens=cu_seqlens,
             block_size=block_size,
             scale=scale,
-            num_kv_groups=1,
         )
 
         # 验证输出
@@ -173,7 +172,6 @@ class TestQwenAttentionWithTriton:
             cu_seqlens=cu_seqlens_prefill,
             block_size=block_size,
             scale=scale,
-            num_kv_groups=1,
         )
 
         assert output_prefill.shape == (prefill_len, num_heads, head_dim)
@@ -197,7 +195,6 @@ class TestQwenAttentionWithTriton:
             cu_seqlens=cu_seqlens_decode,
             block_size=block_size,
             scale=scale,
-            num_kv_groups=1,
         )
 
         assert output_decode.shape == (1, num_heads, head_dim)
@@ -266,7 +263,6 @@ class TestQwenAttentionWithTriton:
                 cu_seqlens=cu_seqlens,
                 block_size=block_size,
                 scale=scale,
-                num_kv_groups=1,
             )
 
             assert output.shape == (seq_len, num_heads, head_dim)
@@ -341,7 +337,6 @@ class TestQwenMultiLayerInference:
                 cu_seqlens=cu_seqlens,
                 block_size=block_size,
                 scale=scale,
-                num_kv_groups=1,
             )
 
             # 验证输出
@@ -417,7 +412,6 @@ class TestQwenGenerationScenario:
             cu_seqlens=cu_seqlens_prefill,
             block_size=block_size,
             scale=scale,
-            num_kv_groups=1,
         )
 
         assert output_prefill.shape == (prompt_len, num_heads, head_dim)
@@ -458,7 +452,6 @@ class TestQwenGenerationScenario:
                 cu_seqlens=cu_seqlens_decode,
                 block_size=block_size,
                 scale=scale,
-                num_kv_groups=1,
             )
 
             assert output_decode.shape == (1, num_heads, head_dim)
@@ -540,7 +533,6 @@ class TestQwenGenerationScenario:
             cu_seqlens=cu_seqlens,
             block_size=block_size,
             scale=scale,
-            num_kv_groups=1,
         )
 
         assert output.shape == (total_tokens, num_heads, head_dim)

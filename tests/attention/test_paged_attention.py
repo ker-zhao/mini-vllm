@@ -4,24 +4,7 @@ import pytest
 import torch
 
 from minillm.attention.paged_attention_naive import paged_attention_naive
-
-
-def make_cu_seqlens(batch_size: int, num_tokens_per_seq: list[int], device) -> torch.Tensor:
-    """
-    构造 cu_seqlens tensor。
-
-    Args:
-        batch_size: batch 大小
-        num_tokens_per_seq: 每个序列的 token 数量列表
-        device: 设备
-
-    Returns:
-        cu_seqlens: shape [batch_size + 1]
-    """
-    cu_seqlens = torch.zeros(batch_size + 1, dtype=torch.int32, device=device)
-    for i in range(batch_size):
-        cu_seqlens[i + 1] = cu_seqlens[i] + num_tokens_per_seq[i]
-    return cu_seqlens
+from tests.attention.conftest import make_cu_seqlens
 
 
 def reference_attention(
@@ -126,7 +109,6 @@ class TestPagedAttentionNaive:
             cu_seqlens=cu_seqlens,
             block_size=block_size,
             scale=scale,
-            num_kv_groups=num_kv_groups,
         )
 
         # 参考实现：手动收集完整的 K, V
@@ -207,7 +189,6 @@ class TestPagedAttentionNaive:
             cu_seqlens=cu_seqlens,
             block_size=block_size,
             scale=scale,
-            num_kv_groups=num_kv_groups,
         )
 
         # 参考实现：直接用新的 K, V 计算（因为 cache 是空的）
@@ -277,7 +258,6 @@ class TestPagedAttentionNaive:
             cu_seqlens=cu_seqlens,
             block_size=block_size,
             scale=scale,
-            num_kv_groups=num_kv_groups,
         )
 
         # 逐个序列计算参考输出
@@ -363,7 +343,6 @@ class TestPagedAttentionNaive:
             cu_seqlens=cu_seqlens,
             block_size=block_size,
             scale=scale,
-            num_kv_groups=num_kv_groups,
         )
 
         # 参考实现

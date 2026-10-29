@@ -188,7 +188,6 @@ class TestSchedulerOutput:
         assert output.num_decode_tokens == 0
         assert output.num_total_tokens == 0
         assert len(output.ignored_requests) == 0
-        assert len(output.finished_request_ids) == 0
 
     def test_scheduler_output_with_requests(self):
         """测试包含请求的 SchedulerOutput"""
@@ -227,24 +226,12 @@ class TestSchedulerOutput:
         assert "req-2" in output.ignored_requests
         assert "req-3" in output.ignored_requests
 
-    def test_scheduler_output_with_finished(self):
-        """测试带有已完成请求的 SchedulerOutput"""
-        output = SchedulerOutput(
-            scheduled_requests=[],
-            finished_request_ids=["req-1", "req-2"],
-        )
-
-        assert output.is_empty
-        assert len(output.finished_request_ids) == 2
-        assert "req-1" in output.finished_request_ids
-
     def test_scheduler_output_defaults(self):
         """测试 SchedulerOutput 默认值初始化"""
         output = SchedulerOutput(scheduled_requests=[])
 
         # 默认值应该被正确初始化
         assert output.ignored_requests == []
-        assert output.finished_request_ids == []
         assert output.num_prefill_tokens == 0
         assert output.num_decode_tokens == 0
 

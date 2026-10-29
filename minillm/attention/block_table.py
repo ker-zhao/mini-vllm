@@ -19,8 +19,6 @@ class BlockTable:
         >>> block_table.num_tokens()  # 可以存储 3 * 16 = 48 个 tokens
         48
         >>> block_table.num_filled_tokens = 35  # 实际只用了 35 个
-        >>> block_table.num_free_slots()  # 还有 48 - 35 = 13 个空闲
-        13
 
     Attributes:
         block_size: 每个 block 可存储的 token 数（通常为 16）
@@ -57,21 +55,6 @@ class BlockTable:
     def num_tokens(self) -> int:
         """返回可存储的总 token 数（容量）."""
         return len(self.block_ids) * self.block_size
-
-    def num_free_slots(self) -> int:
-        """返回空闲 slot 数量."""
-        return self.num_tokens() - self.num_filled_tokens
-
-    def get_last_block_id(self) -> int | None:
-        """
-        返回最后一个 block 的物理 ID.
-
-        Returns:
-            最后一个 block ID，如果没有 block 则返回 None
-        """
-        if not self.block_ids:
-            return None
-        return self.block_ids[-1]
 
     def get_last_block_num_filled_tokens(self) -> int:
         """

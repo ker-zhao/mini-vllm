@@ -256,7 +256,6 @@ class QwenAttention(nn.Module):
             cu_seqlens=cu_seqlens,
             block_size=key_cache.shape[1],  # 修改为 shape[1]（block_size）
             scale=self.scaling,
-            num_kv_groups=1,  # Qwen 使用标准 MHA，不是 GQA
         )  # [num_tokens, num_heads, head_dim]
 
         # 重塑为 [num_tokens, hidden_size_per_partition]

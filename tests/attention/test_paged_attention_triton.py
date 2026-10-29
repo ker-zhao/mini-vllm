@@ -8,29 +8,12 @@ from minillm.attention.paged_attention_triton import (
     paged_attention_triton,
     write_kv_to_cache_triton,
 )
+from tests.attention.conftest import make_cu_seqlens
 
 pytestmark = pytest.mark.skipif(
     not torch.cuda.is_available(),
     reason="CUDA not available",
 )
-
-
-def make_cu_seqlens(batch_size: int, num_tokens_per_seq: list[int], device) -> torch.Tensor:
-    """
-    构造 cu_seqlens tensor。
-
-    Args:
-        batch_size: batch 大小
-        num_tokens_per_seq: 每个序列的 token 数量列表
-        device: 设备
-
-    Returns:
-        cu_seqlens: shape [batch_size + 1]
-    """
-    cu_seqlens = torch.zeros(batch_size + 1, dtype=torch.int32, device=device)
-    for i in range(batch_size):
-        cu_seqlens[i + 1] = cu_seqlens[i] + num_tokens_per_seq[i]
-    return cu_seqlens
 
 
 class TestWriteKVCacheTriton:
@@ -173,7 +156,6 @@ class TestPagedAttentionTriton:
         num_kv_heads = 4
         head_dim = 64
         block_size = 16
-        num_kv_groups = num_heads // num_kv_heads
 
         # 准备输入
         query = torch.randn(batch_size, num_heads, head_dim, device=device)
@@ -203,7 +185,6 @@ class TestPagedAttentionTriton:
             cu_seqlens,
             block_size,
             scale,
-            num_kv_groups,
         )
 
         # Naive 实现（作为参考）
@@ -218,7 +199,6 @@ class TestPagedAttentionTriton:
             cu_seqlens,
             block_size,
             scale,
-            num_kv_groups,
         )
 
         # 验证数值一致性
@@ -232,7 +212,6 @@ class TestPagedAttentionTriton:
         num_kv_heads = 4
         head_dim = 64
         block_size = 16
-        num_kv_groups = num_heads // num_kv_heads
 
         # 准备输入（batch_size 个 tokens）
         query = torch.randn(batch_size, num_heads, head_dim, device=device)
@@ -271,7 +250,6 @@ class TestPagedAttentionTriton:
             cu_seqlens,
             block_size,
             scale,
-            num_kv_groups,
         )
 
         # Naive 实现
@@ -286,7 +264,6 @@ class TestPagedAttentionTriton:
             cu_seqlens,
             block_size,
             scale,
-            num_kv_groups,
         )
 
         # 验证数值一致性
@@ -300,7 +277,6 @@ class TestPagedAttentionTriton:
         num_kv_heads = 8  # MHA
         head_dim = 128
         block_size = 16
-        num_kv_groups = 1
 
         query = torch.randn(batch_size, num_heads, head_dim, device=device)
         key = torch.randn(batch_size, num_kv_heads, head_dim, device=device)
@@ -336,7 +312,6 @@ class TestPagedAttentionTriton:
             cu_seqlens,
             block_size,
             scale,
-            num_kv_groups,
         )
 
         # Naive 实现
@@ -351,7 +326,6 @@ class TestPagedAttentionTriton:
             cu_seqlens,
             block_size,
             scale,
-            num_kv_groups,
         )
 
         # 验证
@@ -365,7 +339,6 @@ class TestPagedAttentionTriton:
         num_kv_heads = 8  # GQA: 32 / 8 = 4 groups
         head_dim = 64
         block_size = 16
-        num_kv_groups = num_heads // num_kv_heads
 
         query = torch.randn(batch_size, num_heads, head_dim, device=device)
         key = torch.randn(batch_size, num_kv_heads, head_dim, device=device)
@@ -399,7 +372,6 @@ class TestPagedAttentionTriton:
             cu_seqlens,
             block_size,
             scale,
-            num_kv_groups,
         )
 
         # Naive 实现
@@ -414,7 +386,6 @@ class TestPagedAttentionTriton:
             cu_seqlens,
             block_size,
             scale,
-            num_kv_groups,
         )
 
         # 验证
@@ -428,7 +399,6 @@ class TestPagedAttentionTriton:
         num_kv_heads = 4
         head_dim = 64
         block_size = 16
-        num_kv_groups = num_heads // num_kv_heads
 
         query = torch.randn(batch_size, num_heads, head_dim, device=device)
         key = torch.randn(batch_size, num_kv_heads, head_dim, device=device)
@@ -455,7 +425,6 @@ class TestPagedAttentionTriton:
             cu_seqlens,
             block_size,
             scale,
-            num_kv_groups,
         )
 
         # Naive 实现
@@ -470,7 +439,6 @@ class TestPagedAttentionTriton:
             cu_seqlens,
             block_size,
             scale,
-            num_kv_groups,
         )
 
         # 验证
@@ -488,7 +456,6 @@ class TestPagedAttentionTritonPrefill:
         num_kv_heads = 4
         head_dim = 64
         block_size = 16
-        num_kv_groups = num_heads // num_kv_heads
 
         # Prefill: 多个 tokens
         num_tokens = 10
@@ -517,7 +484,6 @@ class TestPagedAttentionTritonPrefill:
             cu_seqlens,
             block_size,
             scale,
-            num_kv_groups,
         )
 
         # Naive 实现
@@ -532,7 +498,6 @@ class TestPagedAttentionTritonPrefill:
             cu_seqlens,
             block_size,
             scale,
-            num_kv_groups,
         )
 
         # 使用更宽松的精度要求（Triton kernel 有浮点数误差）

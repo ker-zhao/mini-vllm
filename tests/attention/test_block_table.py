@@ -34,30 +34,6 @@ class TestBlockTable:
         assert block_table.num_blocks() == 2
         assert block_table.block_ids == [5, 10]
 
-    def test_num_free_slots(self):
-        """测试空闲 slot 计算."""
-        block_table = BlockTable(block_size=16)
-        block_table.append_blocks([1, 2, 3])
-
-        # 总容量 48，填充 35
-        block_table.num_filled_tokens = 35
-        assert block_table.num_free_slots() == 13
-
-        # 填充完全
-        block_table.num_filled_tokens = 48
-        assert block_table.num_free_slots() == 0
-
-    def test_get_last_block_id(self):
-        """测试获取最后一个 block ID."""
-        block_table = BlockTable(block_size=16)
-
-        # 没有 block
-        assert block_table.get_last_block_id() is None
-
-        # 添加 blocks
-        block_table.append_blocks([3, 7, 15])
-        assert block_table.get_last_block_id() == 15
-
     def test_get_last_block_num_filled_tokens(self):
         """测试获取最后一个 block 的填充数."""
         block_table = BlockTable(block_size=16)
@@ -134,8 +110,6 @@ class TestBlockTable:
 
         assert block_table.num_blocks() == 0
         assert block_table.num_tokens() == 0
-        assert block_table.num_free_slots() == 0
-        assert block_table.get_last_block_id() is None
         assert block_table.get_last_block_num_filled_tokens() == 0
         assert block_table.is_last_block_full() is True
 
@@ -147,7 +121,6 @@ class TestBlockTable:
 
         assert block_table.num_blocks() == 1
         assert block_table.num_tokens() == 16
-        assert block_table.num_free_slots() == 15
         assert block_table.get_last_block_num_filled_tokens() == 1
         assert block_table.is_last_block_full() is False
 
