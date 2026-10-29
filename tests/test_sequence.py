@@ -4,7 +4,7 @@ import pytest
 import torch
 
 from minillm.attention.block_table import BlockTable
-from minillm.generation.sequence import Sequence
+from minillm.sequence import Sequence
 
 
 def test_sequence_creation():

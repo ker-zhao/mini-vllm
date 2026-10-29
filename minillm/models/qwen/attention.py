@@ -2,7 +2,7 @@ import torch
 import torch.nn as nn
 
 from minillm.attention import paged_attention
-from minillm.config.model_config import ModelConfig
+from minillm.config import ModelConfig
 from minillm.distributed.switch import tp_size
 from minillm.distributed.tp_layers import QKVParallelLinear, RowParallelLinear
 from minillm.layers.rotary_embedding import RotaryEmbedding, apply_rotary_pos_emb

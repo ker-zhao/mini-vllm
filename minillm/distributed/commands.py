@@ -16,7 +16,7 @@ from typing import Any
 
 import torch
 
-from minillm.generation.request import GenerationRequest
+from minillm.sequence import GenerationRequest
 
 __all__ = [
     "AddRequestCommand",
@@ -30,7 +30,7 @@ __all__ = [
 class AddRequestCommand:
     """新增一个生成请求。
 
-    字段与 :class:`~minillm.generation.request.GenerationRequest` 一一对应，
+    字段与 :class:`~minillm.sequence.GenerationRequest` 一一对应，
     但 ``prompt_token_ids`` 用 list 承载，避免依赖 tensor 的跨进程序列化行为。
     """
 

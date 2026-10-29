@@ -1,7 +1,7 @@
 import torch
 import torch.nn as nn
 
-from minillm.config.model_config import ModelConfig
+from minillm.config import ModelConfig
 from minillm.layers.mlp import SwiGLU_MLP
 from minillm.layers.rms_norm import RMSNorm
 from minillm.models.qwen.attention import QwenAttention

@@ -1,6 +1,6 @@
 """Qwen3.5 模型实现"""
 
-from minillm.config.qwen3_5_config import Qwen3_5Config
+from minillm.config import Qwen3_5Config
 from minillm.models import register_model
 
 from .decoder import Qwen3_5DecoderLayer

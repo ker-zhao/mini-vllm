@@ -5,7 +5,7 @@ import time
 import pytest
 import torch
 
-from minillm.generation.request import GenerationRequest, RequestStatus
+from minillm.sequence import GenerationRequest, RequestStatus
 
 
 def test_request_status_enum():

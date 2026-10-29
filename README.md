@@ -276,7 +276,7 @@ minillm serve --model /path/to/qwen-1.8B --tp-size 2
 # env 入口同样支持：.env.local 里写 MINILLM_TP_SIZE=2 后 python -m minillm.server
 
 # 也可以自己用 torchrun 拉起
-torchrun --nproc_per_node=2 -m minillm.cli.main serve --model /path/to/model --tp-size 2
+torchrun --nproc_per_node=2 -m minillm.cli serve --model /path/to/model --tp-size 2
 ```
 
 - **切分方式**（Megatron 风格）：Q/K/V 按 head 切；`c_proj` / `down_proj` 行并行 +

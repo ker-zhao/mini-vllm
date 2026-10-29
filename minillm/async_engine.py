@@ -50,8 +50,7 @@ from minillm.distributed.commands import (
 )
 from minillm.distributed.switch import get_tp_context, is_driver, use_tp
 from minillm.engine import Engine
-from minillm.generation.request import GenerationRequest
-from minillm.generation.sequence import Sequence
+from minillm.sequence import GenerationRequest, Sequence
 from minillm.tokenizer import TokenizerWrapper
 
 logger = logging.getLogger(__name__)

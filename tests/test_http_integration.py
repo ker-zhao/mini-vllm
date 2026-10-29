@@ -18,7 +18,7 @@ import pytest
 import torch
 
 from minillm import Engine, SchedulerConfig
-from minillm.generation import GenerationRequest
+from minillm.sequence import GenerationRequest
 from minillm.server.routes import ENABLE_CHAT_API
 
 # chat 接口当前整体停用（minillm/server/routes.py 的 ENABLE_CHAT_API=False）：

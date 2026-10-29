@@ -5,7 +5,7 @@
 torchrun → 建应用 → driver 跑 uvicorn / 非 driver 等待停机 → 销毁 process group。
 两条入口都只调用 :func:`run_server`，避免再次出现「一边改了另一边忘了」的偏差。
 
-本模块顶层只导入标准库与 :mod:`minillm.utils.logger`：fastapi / uvicorn / torch 与
+本模块顶层只导入标准库与 :mod:`minillm.utils`：fastapi / uvicorn / torch 与
 自举模块都在 :func:`run_server` 内部延迟导入。这既保证没装 ``minillm[server]`` 时
 ``minillm --help`` 依然可用（ImportError 在 run_server 里被转成安装提示），也让它
 能安全地放在包顶层 —— 放进 ``minillm/server/`` 会因 ``server/__init__.py`` 导入
@@ -20,7 +20,7 @@ import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-from minillm.utils.logger import configure_logging
+from minillm.utils import configure_logging
 
 logger = logging.getLogger(__name__)
 

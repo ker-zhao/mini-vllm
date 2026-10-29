@@ -16,8 +16,7 @@ from queue import Queue
 import torch
 
 from minillm.async_engine import AsyncEngine, PendingRequest, StreamEnd
-from minillm.generation.request import GenerationRequest
-from minillm.generation.sequence import Sequence
+from minillm.sequence import GenerationRequest, Sequence
 from minillm.service.inference_service import InferenceService
 
 # 模拟 Qwen byte-level tokenizer 的词表：普通 token 是 bytes，特殊 token 是 str

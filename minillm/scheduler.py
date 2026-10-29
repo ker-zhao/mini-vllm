@@ -1,19 +1,140 @@
-"""Scheduler for request scheduling and continuous batching."""
+"""Scheduler：请求排队、准入判断与 continuous batching。
+
+一个请求在系统里依次经过 `waiting → running → finished` 三个容器：
+
+- `waiting`：已到达、尚未分配 KV cache 的请求；
+- `running`：本轮参与 forward 的序列（`{request_id: (request, sequence)}`）；
+- `finished`：已完成/被中止的序列，供调用方取回结果。
+
+`schedule()` 每步被调用一次，返回本轮要算的 `ScheduledRequest` 列表；
+`update_from_output()` 把本步采样的 token 写回序列、判断停止条件并释放 block。
+"""
 
 from collections import deque
+from dataclasses import dataclass, field
+from enum import StrEnum
+from typing import TYPE_CHECKING
 
 import torch
 
 from minillm.attention.block_manager import BlockManager
 from minillm.attention.block_table import BlockTable
-from minillm.core.model_runner_output import ModelRunnerOutput
 from minillm.distributed.switch import tp_size
-from minillm.generation.request import GenerationRequest, RequestStatus
-from minillm.generation.sequence import Sequence
-from minillm.scheduler.policy import SchedulingPolicy
-from minillm.scheduler.scheduler_config import SchedulerConfig
-from minillm.scheduler.scheduler_output import ScheduledRequest, SchedulerOutput
-from minillm.utils.dtype_utils import resolve_dtype
+from minillm.sequence import GenerationRequest, RequestStatus, Sequence
+from minillm.utils import resolve_dtype
+
+if TYPE_CHECKING:
+    from minillm.model_runner import ModelRunnerOutput
+
+__all__ = [
+    "ScheduledRequest",
+    "Scheduler",
+    "SchedulerConfig",
+    "SchedulerOutput",
+    "SchedulingPolicy",
+]
+
+
+class SchedulingPolicy(StrEnum):
+    """调度策略枚举"""
+
+    FCFS = "fcfs"  # First-Come-First-Served
+    PRIORITY = "priority"  # Priority-based scheduling
+
+
+@dataclass
+class SchedulerConfig:
+    """
+    调度器配置
+
+    Attributes:
+        max_num_seqs: 最大并发序列数
+        max_num_batched_tokens: 单批次最大 token 数（prefill + decode）
+        max_model_len: 模型支持的最大序列长度
+        policy: 调度策略（fcfs 或 priority）
+        eos_token_id: 模型的 EOS token ID（用于判断生成结束）
+        enable_paged_attention: 是否启用 Paged Attention
+        block_size: 每个 block 的 token 数（用于 Paged Attention）
+        num_gpu_blocks: GPU 上的 block 总数（用于 Paged Attention）
+    """
+
+    max_num_seqs: int = 256
+    max_num_batched_tokens: int = 2048
+    max_model_len: int = 2048
+    policy: SchedulingPolicy = SchedulingPolicy.FCFS
+    eos_token_id: int | None = None
+    enable_paged_attention: bool = True  # 启用以进行调试
+    block_size: int = 16
+    num_gpu_blocks: int = 1024
+
+    def __post_init__(self):
+        """验证配置参数"""
+        if self.max_num_seqs <= 0:
+            raise ValueError(f"max_num_seqs must be positive, got {self.max_num_seqs}")
+
+        if self.max_num_batched_tokens <= 0:
+            raise ValueError(
+                f"max_num_batched_tokens must be positive, got {self.max_num_batched_tokens}"
+            )
+
+        if self.max_model_len <= 0:
+            raise ValueError(f"max_model_len must be positive, got {self.max_model_len}")
+
+        if isinstance(self.policy, str):
+            self.policy = SchedulingPolicy(self.policy)
+
+
+@dataclass
+class ScheduledRequest:
+    """
+    单个被调度的请求
+
+    Attributes:
+        request_id: 请求 ID
+        num_tokens: 本次调度要处理的 token 数
+            - Prefill: prompt 的一部分或全部
+            - Decode: 通常为 1（生成单个 token）
+    """
+
+    request_id: str
+    num_tokens: int
+
+
+@dataclass
+class SchedulerOutput:
+    """
+    调度器输出
+
+    包含本轮调度的请求信息
+
+    Attributes:
+        scheduled_requests: 被调度的请求列表
+        num_prefill_tokens: Prefill 阶段的总 token 数
+        num_decode_tokens: Decode 阶段的总 token 数
+        ignored_requests: 本轮未被调度的 waiting 请求（因资源限制）
+        finished_request_ids: 本轮完成的请求 ID 列表
+    """
+
+    scheduled_requests: list[ScheduledRequest]
+    num_prefill_tokens: int = 0
+    num_decode_tokens: int = 0
+    ignored_requests: list[str] = field(default_factory=list)
+    finished_request_ids: list[str] = field(default_factory=list)
+
+    @property
+    def num_scheduled_requests(self) -> int:
+        """被调度的请求数量"""
+        return len(self.scheduled_requests)
+
+    @property
+    def num_total_tokens(self) -> int:
+        """总 token 数"""
+        return self.num_prefill_tokens + self.num_decode_tokens
+
+    @property
+    def is_empty(self) -> bool:
+        """是否为空调度（没有请求被调度）"""
+        return len(self.scheduled_requests) == 0
 
 
 def _local_kv_heads(num_kv_heads: int) -> int:
@@ -270,7 +391,7 @@ class Scheduler:
         )
 
     def update_from_output(
-        self, scheduler_output: SchedulerOutput, model_runner_output: ModelRunnerOutput
+        self, scheduler_output: SchedulerOutput, model_runner_output: "ModelRunnerOutput"
     ) -> list[Sequence]:
         """
         根据模型输出更新调度器状态

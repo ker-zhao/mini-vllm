@@ -3,13 +3,13 @@ from collections.abc import Generator
 import torch
 import torch.nn as nn
 
-from minillm.config.model_config import ModelConfig
+from minillm.config import ModelConfig
 from minillm.distributed.tp_layers import ParallelLMHead, VocabParallelEmbedding
 from minillm.layers.attention_utils import make_causal_mask
 from minillm.layers.rms_norm import RMSNorm
 from minillm.models.base_model import BaseModel, PastKeyValues
 from minillm.models.qwen.decoder import QwenDecoderLayer
-from minillm.utils.logger import init_logger
+from minillm.utils import init_logger
 
 logger = init_logger(__name__)
 

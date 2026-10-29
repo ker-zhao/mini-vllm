@@ -2,7 +2,7 @@ import torch
 import torch.nn as nn
 
 from minillm.attention import paged_attention
-from minillm.config.qwen3_5_config import Qwen3_5Config
+from minillm.config import Qwen3_5Config
 from minillm.layers.rms_norm import Qwen3_5RMSNorm
 from minillm.layers.rotary_embedding import apply_rotary_pos_emb
 

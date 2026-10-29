@@ -2,10 +2,9 @@
 
 import torch
 
-from ..models.base_model import BaseModel
-from .request import GenerationRequest
-from .sampler import Sampler
-from .sequence import Sequence
+from minillm.models.base_model import BaseModel
+from minillm.sampler import Sampler
+from minillm.sequence import GenerationRequest, Sequence
 
 
 class Generator:

@@ -35,7 +35,7 @@ server = [
 ]
 
 [project.scripts]
-minillm = "minillm.cli.main:main"
+minillm = "minillm.cli:main"
 
 [build-system]
 requires = ["hatchling"]

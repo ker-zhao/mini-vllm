@@ -21,8 +21,7 @@ import torch
 import torch.distributed as dist
 
 from minillm.distributed.switch import get_tp_context, set_tp_context, use_tp
-from minillm.utils.device_utils import resolve_device
-from minillm.utils.logger import init_logger
+from minillm.utils import init_logger, resolve_device
 
 logger = init_logger(__name__)
 
@@ -114,7 +113,7 @@ def init_distributed(
         raise RuntimeError(
             f"tp_size={tp_size} 需要在 torchrun 下启动。"
             "请用 `minillm serve --tp-size N ...`（会自动自举），"
-            "或 `torchrun --nproc_per_node=N -m minillm.cli.main serve ...`"
+            "或 `torchrun --nproc_per_node=N -m minillm.cli serve ...`"
         )
 
     rank = int(os.environ["RANK"])

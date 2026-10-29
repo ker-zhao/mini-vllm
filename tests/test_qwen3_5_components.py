@@ -13,7 +13,7 @@ Qwen3.5 组件单元测试
 import pytest
 import torch
 
-from minillm.config.qwen3_5_config import Qwen3_5Config
+from minillm.config import Qwen3_5Config
 from minillm.layers.gdn_attention import (
     Qwen3_5GatedDeltaNet,
     Qwen3_5RMSNormGated,

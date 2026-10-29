@@ -1,7 +1,7 @@
 import torch
 import torch.nn as nn
 
-from minillm.config.qwen3_5_config import Qwen3_5Config
+from minillm.config import Qwen3_5Config
 from minillm.layers.gdn_attention import Qwen3_5GatedDeltaNet
 from minillm.layers.rms_norm import Qwen3_5RMSNorm
 from minillm.models.qwen3_5.attention import Qwen3_5Attention

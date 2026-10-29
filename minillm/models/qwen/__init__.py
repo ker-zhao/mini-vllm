@@ -4,7 +4,7 @@ Qwen 模型实现（模块化版本）
 提供 Qwen (QWenLMHeadModel) 架构的完整实现
 """
 
-from minillm.config.model_config import ModelConfig
+from minillm.config import ModelConfig
 from minillm.models import register_model
 from minillm.models.qwen.attention import QwenAttention
 from minillm.models.qwen.decoder import QwenDecoderLayer

@@ -10,7 +10,7 @@ from pathlib import Path
 import torch
 
 from minillm import Engine, SchedulerConfig, SchedulingPolicy, load_model
-from minillm.generation import GenerationRequest
+from minillm.sequence import GenerationRequest
 from minillm.tokenizer import TokenizerWrapper
 
 

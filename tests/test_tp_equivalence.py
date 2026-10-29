@@ -133,8 +133,8 @@ class TestTensorParallelEquivalence:
         1e-2 量级扰动不足以翻转 top-1，所以这里要求精确相等。
         """
         from minillm.engine import Engine
-        from minillm.generation.request import GenerationRequest
         from minillm.scheduler import SchedulerConfig
+        from minillm.sequence import GenerationRequest
 
         tp2_tokens, input_ids = tp2_generate_dump
 

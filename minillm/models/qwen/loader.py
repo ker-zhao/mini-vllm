@@ -5,7 +5,7 @@ import torch
 import torch.nn as nn
 
 from minillm.distributed.tp_layers import collect_weight_loaders
-from minillm.utils.logger import init_logger
+from minillm.utils import init_logger
 
 logger = init_logger(__name__)
 

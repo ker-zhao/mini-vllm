@@ -113,7 +113,7 @@ class ParallelLMHead(ColumnParallelLinear):
     词表维切分的输出投影。
 
     输出 logits 是**分片**的（``[..., vocab / tp_size]``），需要由
-    :meth:`minillm.core.ModelRunner._sample_batch` 负责 all-gather 回全量
+    :meth:`minillm.model_runner.ModelRunner._sample_batch` 负责 all-gather 回全量
     才能采样。
     """
 

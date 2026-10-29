@@ -6,7 +6,7 @@ Qwen3.5 权重加载测试
 
 import torch
 
-from minillm.config.qwen3_5_config import Qwen3_5Config
+from minillm.config import Qwen3_5Config
 
 
 def test_model_path_exists(qwen35_model_path):

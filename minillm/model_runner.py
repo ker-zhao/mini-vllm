@@ -1,18 +1,47 @@
-"""Model runner for batch execution."""
+"""ModelRunner：把调度器给出的批次变成一次前向 + 一次采样。
+
+输入是 `SchedulerOutput`（本步要算哪些序列、各算多少 token）与 running 序列字典；
+输出是 `ModelRunnerOutput`（每个序列新采样的 token 与更新后的 KV cache）。
+"""
 
 import logging
+from dataclasses import dataclass, field
 
 import torch
 
-from minillm.core.model_runner_output import ModelRunnerOutput
 from minillm.distributed.comm import all_gather_last_dim, broadcast_tensor
 from minillm.distributed.switch import is_driver, use_tp
-from minillm.generation.sampler import Sampler
-from minillm.generation.sequence import Sequence
 from minillm.models.base_model import BaseModel, PastKeyValues
-from minillm.scheduler.scheduler_output import SchedulerOutput
+from minillm.sampler import Sampler
+from minillm.scheduler import SchedulerOutput
+from minillm.sequence import Sequence
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class ModelRunnerOutput:
+    """
+    ModelRunner 执行结果
+
+    Attributes:
+        sampled_token_ids: 每个请求采样的 token ID
+            格式: {request_id: token_id}
+        logprobs: 每个请求的 log 概率
+            格式: {request_id: logprob}
+        kv_caches: 更新后的 KV Cache（按请求）
+            格式: {request_id: past_key_values}
+            为未来的 block manager 预留灵活性
+    """
+
+    sampled_token_ids: dict[str, int]
+    logprobs: dict[str, float]
+    kv_caches: dict[str, PastKeyValues] = field(default_factory=dict)
+
+    @property
+    def num_requests(self) -> int:
+        """处理的请求数量"""
+        return len(self.sampled_token_ids)
 
 
 class ModelRunner:
@@ -456,7 +485,7 @@ class ModelRunner:
         **只有 driver（rank 0）真正采样**，再把自己的结果广播给其它 rank。
 
         为什么用广播而不是各 rank 独立采样：采样走的是全局 RNG
-        （``minillm.generation.sampler`` 用的是不带 ``generator`` 的
+        （``minillm.sampler`` 用的是不带 ``generator`` 的
         ``torch.multinomial``），各进程的 RNG 状态互不相同，即使 logits
         完全一致也会采出不同的 token。显式广播把"各 rank 结果一致"变成强保证，
         而不是依赖"RNG 消耗序列完全相同"这种难以维护的隐含约束。

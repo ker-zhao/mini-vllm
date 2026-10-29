@@ -5,7 +5,7 @@
 「自举出来的子进程命令，必须能让子进程还原出当前这份配置」。
 
 回归背景：env 入口（``python -m minillm.server``）曾把子进程入口硬编码成
-``minillm.cli.main serve``，而它自己不传任何 CLI 参数，于是子进程报
+``minillm.cli serve``，而它自己不传任何 CLI 参数，于是子进程报
 ``error: the following arguments are required: --model`` 直接退出。
 """
 
@@ -16,7 +16,7 @@ from collections.abc import Iterator, Sequence
 
 import pytest
 
-from minillm.cli.main import build_parser, extract_subcommand_argv
+from minillm.cli import build_parser, extract_subcommand_argv
 from minillm.distributed.bootstrap import build_torchrun_command, maybe_reexec_as_torchrun
 from minillm.launcher import ServeConfig, main_from_env
 
@@ -52,13 +52,11 @@ def entry_argv(cmd: Sequence[str]) -> list[str]:
 class TestBuildTorchrunCommand:
     def test_cli_entry_forwards_original_argv(self):
         """CLI 入口：子进程必须拿到 serve 及其后的全部原始参数"""
-        cmd = build_torchrun_command(
-            2, "minillm.cli.main", ["serve", "--model", "/m", "--tp-size", "2"]
-        )
+        cmd = build_torchrun_command(2, "minillm.cli", ["serve", "--model", "/m", "--tp-size", "2"])
 
         args = parse_as_torchrun(cmd)
         assert args.module is True
-        assert args.training_script == "minillm.cli.main"
+        assert args.training_script == "minillm.cli"
         assert args.training_script_args == ["serve", "--model", "/m", "--tp-size", "2"]
 
         # 子进程的 argv 必须能被 CLI 自己的解析器接受，且模型路径没丢
@@ -125,14 +123,14 @@ class TestMaybeReexecAsTorchrun:
         code = maybe_reexec_as_torchrun(
             2,
             "gloo",
-            entry_module="minillm.cli.main",
+            entry_module="minillm.cli",
             entry_args=["serve", "--model", "/m"],
         )
 
         assert code == 7  # 子进程退出码原样透传
         assert entry_argv(captured["cmd"]) == [
             "-m",
-            "minillm.cli.main",
+            "minillm.cli",
             "serve",
             "--model",
             "/m",
@@ -276,7 +274,7 @@ class TestEnvEntryPoint:
     def test_reexecs_as_server_module(self, monkeypatch: pytest.MonkeyPatch):
         """端到端复现用户场景：env 入口 + TP=2 时的自举命令
 
-        修好前这里会是零参数的 ``-m minillm.cli.main serve``，子进程 argparse 报错。
+        修好前这里会是零参数的 ``-m minillm.cli serve``，子进程 argparse 报错。
         """
         for var in ("WORLD_SIZE", "RANK"):
             monkeypatch.delenv(var, raising=False)
@@ -336,14 +334,14 @@ class TestEnvEntryPoint:
 class TestInitLogger:
     def test_does_not_propagate(self):
         """自带 handler 的 logger 不再向 root 传播，避免入口下重复打印两遍"""
-        from minillm.utils.logger import init_logger
+        from minillm.utils import init_logger
 
         assert init_logger("minillm.test.propagate").propagate is False
 
     def test_configure_logging_is_idempotent(self):
         import logging
 
-        from minillm.utils.logger import configure_logging
+        from minillm.utils import configure_logging
 
         root = logging.getLogger()
         before = list(root.handlers)

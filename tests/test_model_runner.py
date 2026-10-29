@@ -3,11 +3,10 @@
 import pytest
 import torch
 
-from minillm.core import ModelRunner, ModelRunnerOutput
-from minillm.generation.request import GenerationRequest
-from minillm.generation.sequence import Sequence
+from minillm.model_runner import ModelRunner, ModelRunnerOutput
 from minillm.models.base_model import BaseModel
-from minillm.scheduler.scheduler_output import ScheduledRequest, SchedulerOutput
+from minillm.scheduler import ScheduledRequest, SchedulerOutput
+from minillm.sequence import GenerationRequest, Sequence
 
 # ============================================================================
 # Mock Model for Testing

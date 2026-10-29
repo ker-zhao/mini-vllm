@@ -13,7 +13,8 @@ from pathlib import Path
 import pytest
 import torch
 
-from minillm.generation import GenerationRequest, Generator
+from minillm.generator import Generator
+from minillm.sequence import GenerationRequest
 from minillm.tokenizer import TokenizerWrapper
 
 # ============================================================================

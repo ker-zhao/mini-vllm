@@ -66,8 +66,8 @@ def main() -> int:
     from minillm.distributed.context import TPContext, destroy_distributed
     from minillm.distributed.switch import set_tp_context
     from minillm.distributed.switch import tp_size as current_tp_size
-    from minillm.model_loader import load_model
-    from minillm.utils.device_utils import resolve_device
+    from minillm.loader import load_model
+    from minillm.utils import resolve_device
 
     device = resolve_device(args.device, local_rank)
     if device.startswith("cuda"):
@@ -150,8 +150,8 @@ def run_forward(model, input_ids: torch.Tensor, log) -> torch.Tensor:
 def run_generate(model, input_ids: torch.Tensor, device: str, num_tokens: int, log) -> torch.Tensor:
     """走完整 Engine 生成路径（PagedAttention + 采样同步），返回生成的 token 序列"""
     from minillm.engine import Engine
-    from minillm.generation.request import GenerationRequest
     from minillm.scheduler import SchedulerConfig
+    from minillm.sequence import GenerationRequest
 
     engine = Engine(
         model,

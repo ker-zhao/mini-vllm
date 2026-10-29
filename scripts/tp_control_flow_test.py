@@ -27,7 +27,7 @@ import torch.distributed as dist
 
 def build_tiny_model(device: str):
     """构造一个确定性的微型模型（各 rank 权重一致）"""
-    from minillm.config.model_config import ModelConfig
+    from minillm.config import ModelConfig
     from minillm.models.qwen.model import QWenLMHeadModel
 
     config = ModelConfig(
@@ -67,9 +67,9 @@ def main() -> int:
     from minillm.distributed.context import TPContext, destroy_distributed
     from minillm.distributed.switch import is_driver, set_tp_context
     from minillm.engine import Engine
-    from minillm.generation.request import GenerationRequest
     from minillm.scheduler import SchedulerConfig
-    from minillm.utils.device_utils import resolve_device
+    from minillm.sequence import GenerationRequest
+    from minillm.utils import resolve_device
 
     device = resolve_device(os.environ.get("TP_DEVICE", "cuda:0"), local_rank)
     if device.startswith("cuda"):

@@ -11,9 +11,9 @@ import torch
 from minillm import Engine, SchedulerConfig
 from minillm.async_engine import AsyncEngine, StreamEnd
 from minillm.distributed.switch import is_driver, use_tp
-from minillm.generation.request import GenerationRequest
 from minillm.models.base_model import BaseModel
 from minillm.scheduler import SchedulingPolicy
+from minillm.sequence import GenerationRequest
 from minillm.tokenizer import TokenizerWrapper
 
 logger = logging.getLogger(__name__)

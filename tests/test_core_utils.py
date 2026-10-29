@@ -15,11 +15,10 @@ import pytest
 import torch
 import torch.nn as nn
 
-from minillm.core.model_runner_output import ModelRunnerOutput
+from minillm.model_runner import ModelRunnerOutput
 from minillm.models import get_model_class, list_supported_architectures, register_model
-from minillm.scheduler.scheduler_output import ScheduledRequest, SchedulerOutput
-from minillm.utils.dtype_utils import resolve_dtype
-from minillm.utils.path_utils import resolve_model_path, validate_model_directory
+from minillm.scheduler import ScheduledRequest, SchedulerOutput
+from minillm.utils import resolve_dtype, resolve_model_path, validate_model_directory
 
 # ============================================================
 # dtype 工具测试

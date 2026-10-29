@@ -6,11 +6,10 @@ from collections.abc import Iterator
 
 import torch
 
-from minillm.core import ModelRunner
-from minillm.generation.request import GenerationRequest
-from minillm.generation.sequence import Sequence
+from minillm.model_runner import ModelRunner
 from minillm.models.base_model import BaseModel
 from minillm.scheduler import Scheduler, SchedulerConfig
+from minillm.sequence import GenerationRequest, Sequence
 
 logger = logging.getLogger(__name__)
 

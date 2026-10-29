@@ -18,7 +18,7 @@ import pytest
 import torch
 
 from minillm.attention.block_manager import BlockManager
-from minillm.config.qwen3_5_config import Qwen3_5Config
+from minillm.config import Qwen3_5Config
 from minillm.models.qwen3_5 import Qwen3_5ForCausalLM
 from minillm.models.qwen3_5.loader import load_weights_from_hf
 

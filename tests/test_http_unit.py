@@ -263,13 +263,13 @@ class TestCLI:
 
     def test_import_cli(self):
         """测试导入 CLI 模块"""
-        from minillm.cli.serve import serve_command
+        from minillm.cli import serve_command
 
         assert serve_command is not None
 
     def test_cli_main(self):
         """测试 CLI 入口"""
-        from minillm.cli.main import main
+        from minillm.cli import main
 
         # 只测试导入是否成功
         assert main is not None

@@ -3,13 +3,13 @@
 __version__ = "0.1.0"
 
 # 导入所有模块
-from .core import ModelRunner
 from .engine import Engine
-from .generation import GenerationRequest, Generator
-from .model_loader import load_model
-from .model_loader.default_loader import DefaultModelLoader
+from .generator import Generator
+from .loader import DefaultModelLoader, load_model
+from .model_runner import ModelRunner
 from .models import get_model_class, list_supported_architectures, register_model
 from .scheduler import Scheduler, SchedulerConfig, SchedulingPolicy
+from .sequence import GenerationRequest, Sequence
 from .tokenizer import TokenizerWrapper
 
 __all__ = [
@@ -19,6 +19,7 @@ __all__ = [
     # 生成
     "Generator",
     "GenerationRequest",
+    "Sequence",
     # 调度和批处理
     "Scheduler",
     "SchedulerConfig",

@@ -7,7 +7,7 @@
 
 在检测到当前不在 torchrun 环境下时，本模块会用 ``torch.distributed.run``
 把命令重新拉起 N 个进程。**重启哪个入口由调用方声明**：CLI 入口重启
-``minillm.cli.main serve`` 并原样转发参数；env 入口重启 ``minillm.server``，
+``minillm.cli serve`` 并原样转发参数；env 入口重启 ``minillm.server``，
 配置靠继承的环境变量传递。已经处于 torchrun 下时（``WORLD_SIZE`` 已设置）直接
 返回 None，由当前进程继续，避免无限递归自举。
 """
@@ -17,7 +17,7 @@ import subprocess
 import sys
 from collections.abc import Sequence
 
-from minillm.utils.logger import init_logger
+from minillm.utils import init_logger
 
 logger = init_logger(__name__)
 
@@ -69,7 +69,7 @@ def maybe_reexec_as_torchrun(
         tp_size: 张量并行度
         backend: 传给子进程的 ``MINILLM_TP_BACKEND``
         entry_module: 重新拉起的入口模块，必须能把当前配置还原出来。
-            CLI 入口传 ``minillm.cli.main``（配 ``entry_args=["serve", *原始参数]``）；
+            CLI 入口传 ``minillm.cli``（配 ``entry_args=["serve", *原始参数]``）；
             env 入口传 ``minillm.server``（entry_args 为空，配置随环境变量继承）
         entry_args: 该入口模块的原始参数
 

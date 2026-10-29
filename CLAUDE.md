@@ -104,7 +104,7 @@ set -a; source .env.local; set +a
 python -m minillm.server
 ```
 
-张量并行下两条入口都会自举成 torchrun：CLI 重启 `minillm.cli.main serve` 并转发原始
+张量并行下两条入口都会自举成 torchrun：CLI 重启 `minillm.cli serve` 并转发原始
 参数，env 入口重启 `minillm.server`（配置随环境变量继承）。改动自举逻辑时，两条路都要顾。
 
 ### IDE 调试

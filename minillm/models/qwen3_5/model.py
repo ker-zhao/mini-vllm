@@ -4,13 +4,13 @@ from typing import Any
 import torch
 import torch.nn as nn
 
-from minillm.config.qwen3_5_config import Qwen3_5Config
+from minillm.config import Qwen3_5Config
 from minillm.layers.attention_utils import make_causal_mask
 from minillm.layers.rms_norm import Qwen3_5RMSNorm
 from minillm.layers.rotary_embedding import Qwen3_5TextRotaryEmbedding
 from minillm.models.base_model import BaseModel, PastKeyValues
 from minillm.models.qwen3_5.decoder import Qwen3_5DecoderLayer
-from minillm.utils.logger import init_logger
+from minillm.utils import init_logger
 
 logger = init_logger(__name__)
 

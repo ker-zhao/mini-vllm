@@ -7,7 +7,7 @@ KV cache 是张量并行里唯一"跟着 head 走"的大块显存：每个 rank 
 
 import pytest
 
-from minillm.config.model_config import ModelConfig
+from minillm.config import ModelConfig
 from minillm.scheduler import Scheduler, SchedulerConfig
 
 

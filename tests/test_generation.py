@@ -3,7 +3,9 @@
 import pytest
 import torch
 
-from minillm.generation import GenerationRequest, Generator, Sampler, Sequence
+from minillm.generator import Generator
+from minillm.sampler import Sampler
+from minillm.sequence import GenerationRequest, Sequence
 from minillm.tokenizer import TokenizerWrapper
 
 
