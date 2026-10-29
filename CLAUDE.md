@@ -139,18 +139,17 @@ python -m minillm.server
 1. **server/** - HTTP 层，处理 FastAPI 路由（routes.py）、OpenAI 协议适配（schemas.py）、SSE 流式响应
 2. **service/** - 服务层，InferenceService 封装参数验证、统计信息、请求响应转换；ModelManager 负责模型加载与生命周期
 3. **async_engine.py** - 异步引擎，请求队列 + 单一后台工作线程，实现线程安全的并发推理，支持流式/非流式
-4. **engine.py + core/** - 引擎层，Engine 协调 Scheduler 和 ModelRunner；ModelRunner 实现 Continuous Batching，负责批次管理和模型调用
-5. **scheduler/** - 调度策略实现（FCFS、Priority）
+4. **engine.py + model_runner.py** - 引擎层，Engine 协调 Scheduler 和 ModelRunner；ModelRunner 实现 Continuous Batching，负责批次管理和模型调用
+5. **scheduler.py** - 调度器与调度策略（FCFS、Priority）、SchedulerConfig / SchedulerOutput
 6. **attention/** - PagedAttention 实现
-   - `block_manager.py`、`block_table.py`、`cache_ops.py`：KV cache block 分配与读写
-   - `paged_attention_naive.py`：朴素 PyTorch 实现
-   - `paged_attention_triton.py`、`triton_attention_helpers.py`：Triton 优化内核（prefill/decode）
-   - `paged_attention_unified.py`、`triton_unified_attention.py`：统一注意力内核
+   - `block_manager.py`、`block_table.py`：物理 KV 池与逻辑块映射
+   - `paged_attention_naive.py`：PyTorch 参考实现（可读性优先，CPU 可跑）
+   - `paged_attention_triton.py`：Triton 优化内核（prefill/decode）
 7. **triton_ops/** - 模型无关的标准 Triton 算子（纯推理，仅前向）
    - `rms_norm.py`、`rope.py`、`swiglu.py`：对应 `layers/` 中同名 torch 实现
    - `switch.py`：`use_triton_ops()` 启用开关，由 `MINILLM_USE_TRITON_OPS` 控制
    - 与 `attention/` 的分工：这里放通用算子，`attention/` 放 PagedAttention 专用内核
-8. **generation/** - 采样策略（Greedy, Temperature, Top-K, Top-P）与 Sequence 状态管理
+8. **sequence.py + sampler.py** - Request/Sequence 状态管理与采样策略（Greedy, Temperature, Top-K, Top-P）
 9. **distributed/** - 张量并行
    - `switch.py`：叶子模块，持有全局上下文与 `use_tp()`，任何代码都可安全导入
    - `context.py`：process group 的初始化/销毁；`comm.py`：集合通信封装（关闭时全为 no-op）
@@ -163,9 +162,9 @@ python -m minillm.server
    - `qwen/`: Qwen 1/2 系列
    - `qwen3_5/`: Qwen 3.5 系列（GDN 注意力 + 新的 RoPE 实现，使用各自的 `Qwen3_5*` 层，不走 `triton_ops`）
    - 每个模型目录含 `model.py`、`decoder.py`、`attention.py`、`loader.py`
-12. **config/** - 模型配置（model_config.py、qwen3_5_config.py）
-13. **model_loader/** - 权重加载（base_loader.py、default_loader.py、weight_utils.py）
-14. **tokenizer/** - TokenizerWrapper（处理好 EOS token 默认值）
+12. **config.py** - 模型配置（ModelConfig、Qwen3_5Config）
+13. **loader.py** - 权重加载（文件发现、分片索引、SafeTensors/PyTorch 迭代器）
+14. **tokenizer.py** - TokenizerWrapper（处理好 EOS token 默认值）
 
 ### 模型注册机制
 
@@ -191,7 +190,7 @@ class QWenLMHeadModel(nn.Module):
 
 **Continuous Batching 实现**：
 - 使用 `Sequence` 对象跟踪每个请求的状态
-- `SequenceBatch` 管理当前批次，支持动态添加/移除序列
+- `Scheduler.running` 字典即当前批次，`schedule()` 每步决定加入哪些新序列
 - 每个 forward 步骤后检查是否有序列完成，立即释放资源
 - 新请求可以在任意时刻加入当前批次
 

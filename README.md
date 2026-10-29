@@ -37,9 +37,9 @@
 
 | 能力 | 说明 |
 |---|---|
-| Continuous Batching | 请求动态进出批次，序列完成即释放资源；`SequenceBatch` 支持批中增删 |
+| Continuous Batching | 请求动态进出批次，序列完成即释放资源，新请求可随时加入当前批次 |
 | PagedAttention | block 化 KV Cache（`BlockManager` / `BlockTable`）；Qwen1 走 Triton 内核，Qwen3.5 自动回退传统 KV cache |
-| Triton 内核 | paged attention（decode / prefill / unified）与 RMSNorm / RoPE / SwiGLU，可用环境变量一键回退 torch 参考实现 |
+| Triton 内核 | paged attention（decode / prefill）与 RMSNorm / RoPE / SwiGLU，可用环境变量一键回退 torch 参考实现 |
 | AsyncEngine | HTTP 线程只提交请求，单个后台线程跑统一生成循环；流式与非流式共用一条调度链路 |
 | HTTP API | OpenAI 风格的 `/v1/completions`、`/v1/models` 等端点，SSE 流式输出，自带 Swagger |
 | 采样与停止 | Greedy（`temperature=0`）/ Temperature / Top-K / Top-P；`stop` 支持多 token 序列匹配且不出现在输出中 |
@@ -378,7 +378,7 @@ AsyncEngine (async_engine.py：请求队列 + 单后台工作线程)
    ↓
 Engine (engine.py：Scheduler + ModelRunner)
    ↓
-Scheduler (scheduler/) → Continuous Batching → ModelRunner (core/)
+Scheduler (scheduler.py) → Continuous Batching → ModelRunner (model_runner.py)
    ↓
 Model (models/ + layers/) → PagedAttention (attention/)
    ↓
@@ -389,20 +389,20 @@ Model (models/ + layers/) → PagedAttention (attention/)
 
 | 目录 | 职责 |
 |---|---|
-| `cli/` | 参数解析与 `serve` 入口；TP 时负责 torchrun 自举 |
+| `cli.py` | 参数解析与 `serve` 入口；TP 时负责 torchrun 自举 |
 | `server/` | FastAPI 路由、OpenAI 协议 schemas、SSE 响应 |
 | `service/` | `InferenceService`（校验/统计/流式）与 `ModelManager`（加载与生命周期） |
 | `async_engine.py` | 请求队列 + 单后台线程的统一生成循环（线程安全并发推理） |
 | `engine.py` | 组合 Scheduler 与 ModelRunner，提供 `generate` / `generate_batch` / `generate_stream` |
-| `core/` | `ModelRunner`：批次输入准备、前向、批量采样、KV 管理 |
-| `scheduler/` | waiting/running/finished 队列、FCFS/Priority、block 分配与释放 |
-| `attention/` | `BlockManager` / `BlockTable`、naive / Triton / unified paged attention |
+| `model_runner.py` | 批次输入准备、前向、批量采样、KV 管理 |
+| `scheduler.py` | waiting/running/finished 队列、FCFS/Priority、block 分配与释放 |
+| `attention/` | `BlockManager` / `BlockTable`、naive 参考实现与 Triton paged attention |
 | `distributed/` | 张量并行：切分层、集合通信、控制流 lockstep |
 | `layers/` + `triton_ops/` | RMSNorm / SwiGLU / RoPE / GDN 等层，及其 Triton 实现（可回退） |
 | `models/` | 模型实现（`qwen/`、`qwen3_5/`）与注册表 |
-| `model_loader/` | HuggingFace 权重加载（SafeTensors / PyTorch、分片、权重映射） |
-| `generation/` | `GenerationRequest` / `Sequence` / `Sampler` |
-| `tokenizer/` | `TokenizerWrapper`（处理 EOS token 默认值） |
+| `loader.py` | HuggingFace 权重加载（SafeTensors / PyTorch、分片、权重映射） |
+| `sequence.py` + `sampler.py` | `GenerationRequest` / `Sequence` / 采样策略 |
+| `tokenizer.py` / `utils.py` / `config.py` | Tokenizer 包装、日志与 dtype 工具、模型配置 |
 
 ### 关键设计
 
@@ -425,22 +425,22 @@ Model (models/ + layers/) → PagedAttention (attention/)
 | 脚本 | 测什么 | 依赖 |
 |---|---|---|
 | `python examples/benchmark_continuous_batching.py` | 端到端吞吐/延迟：Continuous Batching 对比逐请求串行 | 真实模型 + GPU |
-| `python benchmarks/benchmark_unified_attention.py` | attention 内核微基准：unified Triton 对比 naive 实现 | CUDA（不需要模型权重） |
+| `python benchmarks/benchmark_paged_attention.py` | attention 内核微基准：Triton 对比 naive 参考实现 | CUDA（不需要模型权重） |
 
 建议关注的指标：输出吞吐（tokens/s）、首 token 延迟（TTFT）、平均逐 token 延迟。
 对比不同配置时固定模型、prompt 集与 `max_tokens`，并至少重复 3 次取中位数。
 
 **本机实测（内核级微基准，仅供参考量级）**：RTX 4060 Ti 16 GB、fp16、
-`benchmarks/benchmark_unified_attention.py`，naive 实现对比 unified Triton，
+`benchmarks/benchmark_paged_attention.py`，naive 参考实现对比 Triton 内核，
 decode 100 次 / prefill 50 次迭代取平均：
 
-| 场景 | Naive | Unified Triton | 提速 |
+| 场景 | Naive | Triton | 提速 |
 |---|---|---|---|
-| Decode（batch=4, seq=128） | 2.20 ms | 0.58 ms | 3.8× |
-| Decode（batch=16, seq=128） | 10.17 ms | 1.60 ms | 6.3× |
-| Decode（batch=4, seq=512） | 5.30 ms | 0.74 ms | 7.1× |
-| Prefill（batch=1, seq=128） | 8.17 ms | 0.27 ms | 30× |
-| Prefill（batch=4, seq=512） | 160.03 ms | 1.27 ms | 126× |
+| Decode（batch=4, seq=128） | 2.4 ms | 0.12 ms | ~20× |
+| Decode（batch=16, seq=128） | 7.3 ms | 0.12 ms | ~63× |
+| Decode（batch=4, seq=512） | 4.2 ms | 0.12 ms | ~36× |
+| Prefill（batch=1, seq=128） | 5.1 ms | 0.11 ms | ~49× |
+| Prefill（batch=4, seq=512） | 80.8 ms | 1.35 ms | ~60× |
 
 以上为单机单次运行结果，仅反映内核层面的量级差异；端到端吞吐/延迟请用
 `examples/benchmark_continuous_batching.py` 在自己的硬件上测量。

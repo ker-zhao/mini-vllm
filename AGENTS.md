@@ -2,7 +2,7 @@
 
 ## Project Structure & Module Organization
 
-Runtime code lives in `minillm/`. The main layers are `core/` and `engine.py` (execution), `scheduler/` (request batching), `attention/` (paged/unified attention and Triton kernels), `generation/` (sampling and sequences), `models/` (Qwen implementations), `model_loader/`, and `server/`/`service/` (HTTP/API integration). Configuration belongs in `minillm/config/`; reusable layers and utilities are in `layers/` and `utils/`. Tests are under `tests/`, with attention-specific tests in `tests/attention/`. Put examples in `examples/` and performance experiments in `benchmarks/`. User-facing usage documentation lives in `README.md`, while architecture and development conventions live in `CLAUDE.md`; only recreate `docs/` when a topic outgrows the README.
+Runtime code lives in `minillm/`. The main layers are `engine.py` + `model_runner.py` (execution), `scheduler.py` (request batching), `attention/` (paged attention reference and Triton kernels), `sequence.py` + `sampler.py` (request state and sampling), `models/` (Qwen implementations), `loader.py` (weight loading), and `server/`/`service/` (HTTP/API integration). Configuration lives in `minillm/config.py`; reusable layers and utilities are in `layers/` and `utils.py`. Tests are under `tests/`, with attention-specific tests in `tests/attention/`. Put examples in `examples/` and performance experiments in `benchmarks/`. User-facing usage documentation lives in `README.md`, while architecture and development conventions live in `CLAUDE.md`; only recreate `docs/` when a topic outgrows the README.
 
 ## Build, Test, and Development Commands
 
