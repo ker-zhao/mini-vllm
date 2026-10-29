@@ -4,7 +4,6 @@ __version__ = "0.1.0"
 
 # 导入所有模块
 from .engine import Engine
-from .generator import Generator
 from .loader import DefaultModelLoader, load_model
 from .model_runner import ModelRunner
 from .models import get_model_class, list_supported_architectures, register_model
@@ -17,7 +16,6 @@ __all__ = [
     "load_model",
     "Engine",
     # 生成
-    "Generator",
     "GenerationRequest",
     "Sequence",
     # 调度和批处理

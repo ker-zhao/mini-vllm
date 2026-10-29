@@ -13,7 +13,8 @@ from pathlib import Path
 import pytest
 import torch
 
-from minillm.generator import Generator
+from minillm.engine import Engine
+from minillm.scheduler import SchedulerConfig
 from minillm.sequence import GenerationRequest
 from minillm.tokenizer import TokenizerWrapper
 
@@ -29,9 +30,15 @@ def tokenizer(qwen1_model_path):
 
 
 @pytest.fixture(scope="module")
-def generator(qwen1_model, tokenizer):
-    """创建 Generator"""
-    return Generator(qwen1_model, device="cuda", eos_token_id=tokenizer.eos_token_id)
+def engine(qwen1_model, tokenizer):
+    """创建 Engine（走与 HTTP 服务相同的调度 + 前向路径）"""
+    config = SchedulerConfig(
+        eos_token_id=tokenizer.eos_token_id,
+        max_num_seqs=4,
+        max_model_len=2048,
+        enable_paged_attention=True,
+    )
+    return Engine(qwen1_model, config, device="cuda", model_config=qwen1_model.config)
 
 
 @pytest.fixture(scope="module")
@@ -381,7 +388,7 @@ def check_token_diversity(token_ids: list[int], min_unique_ratio: float = 0.3) -
 
 @pytest.mark.slow
 @pytest.mark.semantic
-def test_semantic_quality_golden_samples(generator, tokenizer, test_cases):
+def test_semantic_quality_golden_samples(engine, tokenizer, test_cases):
     """
     语义质量测试：使用黄金样本验证生成文本是否有意义
 
@@ -411,7 +418,7 @@ def test_semantic_quality_golden_samples(generator, tokenizer, test_cases):
             temperature=temperature,
         )
 
-        sequence = generator.generate(request)
+        sequence = engine.generate(request)
         generated_text = tokenizer.decode(sequence.generated_token_ids)
         full_text = tokenizer.decode(sequence.all_token_ids.tolist())
 
@@ -444,7 +451,7 @@ def test_semantic_quality_golden_samples(generator, tokenizer, test_cases):
 
 @pytest.mark.slow
 @pytest.mark.semantic
-def test_basic_quality_checks(generator, tokenizer):
+def test_basic_quality_checks(engine, tokenizer):
     """
     基础质量检查：检测明显的生成问题（重复、乱码等）
 
@@ -468,7 +475,7 @@ def test_basic_quality_checks(generator, tokenizer):
             temperature=0.0,
         )
 
-        sequence = generator.generate(request)
+        sequence = engine.generate(request)
         generated_text = tokenizer.decode(sequence.generated_token_ids)
 
         print(f"生成的文本: {generated_text}")

@@ -1,9 +1,13 @@
 """
-性能基准测试：对比传统串行生成 vs Continuous Batching
+性能基准：对比"一次一个请求"与 Continuous Batching 的吞吐。
 
-测试场景：
-1. 串行处理多个请求（使用 Generator）
-2. 批量处理多个请求（使用 Engine + Continuous Batching）
+两个模式用的是**同一条引擎代码路径**，只差 `max_num_seqs`：
+
+- 串行：`max_num_seqs=1`，每轮只能有一个序列参与 forward；
+- 批处理：`max_num_seqs=8`，多个序列共享同一个 forward。
+
+这样对比才公平——如果串行用另一套生成循环，测到的差异里就混进了"两份代码"
+本身的开销，而不只是 batching 的收益。
 """
 
 import time
@@ -11,93 +15,59 @@ from pathlib import Path
 
 import torch
 
-from minillm import Engine, Generator, SchedulerConfig, load_model
+from minillm import Engine, SchedulerConfig, load_model
 from minillm.sequence import GenerationRequest
 from minillm.tokenizer import TokenizerWrapper
 
 
-def benchmark_serial_generation(generator, tokenizer, prompts, max_tokens):
-    """串行生成基准测试"""
-    print("\n" + "=" * 70)
-    print("基准测试 1: 串行生成（传统方式）")
-    print("=" * 70)
-
-    start = time.time()
-    sequences = []
-
-    for _i, prompt in enumerate(prompts):
-        prompt_ids = torch.tensor(tokenizer.encode(prompt))
-        request = GenerationRequest(
+def _make_requests(prompts: list[str], tokenizer, max_tokens: int) -> list[GenerationRequest]:
+    return [
+        GenerationRequest(
             prompt=prompt,
-            prompt_token_ids=prompt_ids,
+            prompt_token_ids=torch.tensor(tokenizer.encode(prompt)),
             max_tokens=max_tokens,
-            temperature=0.0,  # 确定性生成
+            temperature=0.0,  # 确定性生成，便于复现
         )
-
-        sequence = generator.generate(request, use_cache=True, verbose=False)
-        sequences.append(sequence)
-
-    elapsed = time.time() - start
-
-    total_tokens = sum(seq.num_generated_tokens for seq in sequences)
-
-    print(f"处理请求数: {len(prompts)}")
-    print(f"总生成 tokens: {total_tokens}")
-    print(f"总耗时: {elapsed:.2f}s")
-    print(f"吞吐量: {total_tokens / elapsed:.1f} tokens/s")
-    print(f"平均延迟: {elapsed / len(prompts):.2f}s per request")
-
-    return elapsed, total_tokens
+        for prompt in prompts
+    ]
 
 
-def benchmark_continuous_batching(engine, tokenizer, prompts, max_tokens):
-    """Continuous Batching 基准测试"""
-    print("\n" + "=" * 70)
-    print("基准测试 2: Continuous Batching（新方式）")
-    print("=" * 70)
-
-    requests = []
-    for prompt in prompts:
-        prompt_ids = torch.tensor(tokenizer.encode(prompt))
-        request = GenerationRequest(
-            prompt=prompt,
-            prompt_token_ids=prompt_ids,
-            max_tokens=max_tokens,
-            temperature=0.0,  # 确定性生成
-        )
-        requests.append(request)
-
+def run_engine(engine: Engine, requests: list[GenerationRequest]) -> tuple[float, int]:
+    """跑一轮并返回 (耗时秒, 总生成 token 数)。"""
     start = time.time()
     sequences = engine.generate_batch(requests)
     elapsed = time.time() - start
-
-    total_tokens = sum(seq.num_generated_tokens for seq in sequences)
-
-    print(f"处理请求数: {len(prompts)}")
-    print(f"总生成 tokens: {total_tokens}")
-    print(f"总耗时: {elapsed:.2f}s")
-    print(f"吞吐量: {total_tokens / elapsed:.1f} tokens/s")
-    print(f"平均延迟: {elapsed / len(prompts):.2f}s per request")
-
-    return elapsed, total_tokens
+    return elapsed, sum(seq.num_generated_tokens for seq in sequences)
 
 
-def run_benchmark():
-    """运行基准测试"""
+def report(title: str, elapsed: float, total_tokens: int, num_requests: int) -> None:
+    print(f"\n{title}")
+    print(f"  处理请求数    : {num_requests}")
+    print(f"  总生成 tokens : {total_tokens}")
+    print(f"  总耗时        : {elapsed:.2f}s")
+    print(f"  吞吐量        : {total_tokens / elapsed:.1f} tokens/s")
+    print(f"  平均延迟      : {elapsed / num_requests:.2f}s/request")
+
+
+def run_benchmark() -> None:
     print("=" * 70)
-    print("miniLLM Continuous Batching 性能基准测试")
+    print("miniLLM Continuous Batching 性能基准")
     print("=" * 70)
 
-    # 模型路径
     model_path = (
         Path.home()
-        / ".cache/huggingface/hub/models--Qwen--Qwen-1_8B/snapshots/fa6e214ccbbc6a55235c26ef406355b6bfdf5eed"
+        / ".cache/huggingface/hub/models--Qwen--Qwen-1_8B/snapshots"
+        / "fa6e214ccbbc6a55235c26ef406355b6bfdf5eed"
     )
 
-    if not model_path.exists():
-        print(f"\n模型未找到: {model_path}")
-        print("使用 Mock 模型进行演示...")
-
+    if model_path.exists():
+        print(f"\n加载模型: {model_path}")
+        model = load_model(str(model_path), device="cuda")
+        tokenizer = TokenizerWrapper(str(model_path))
+        device = "cuda"
+        model_config = model.config
+    else:
+        print(f"\n模型未找到: {model_path}，改用 Mock 模型演示")
         from tests.test_model_runner import MockModel
 
         model = MockModel(vocab_size=1000)
@@ -106,30 +76,15 @@ def run_benchmark():
         class MockTokenizer:
             eos_token_id = 0
 
-            def encode(self, text):
+            def encode(self, text: str) -> list[int]:
                 return list(range(len(text.split())))
 
             def decode(self, token_ids):
-                return " ".join([f"token_{tid}" for tid in token_ids])
+                return " ".join(f"token_{tid}" for tid in token_ids)
 
         tokenizer = MockTokenizer()
-    else:
-        print(f"\n加载模型: {model_path}")
-        model = load_model(str(model_path), device="cuda")
-        tokenizer = TokenizerWrapper(str(model_path))
-        device = "cuda"
+        model_config = None
 
-    # 创建 Generator（串行）
-    generator = Generator(model, device=device)
-
-    # 创建 Engine（批量）
-    config = SchedulerConfig(
-        max_num_seqs=8,
-        max_num_batched_tokens=2048,
-    )
-    engine = Engine(model, config, device=device)
-
-    # 测试场景：多个不同长度的请求
     prompts = [
         "What is AI?",
         "Explain quantum computing.",
@@ -140,61 +95,42 @@ def run_benchmark():
         "What is deep learning?",
         "Explain neural networks.",
     ]
-
     max_tokens = 20
 
-    print("\n测试配置:")
-    print(f"- 请求数量: {len(prompts)}")
-    print(f"- 每个请求生成: {max_tokens} tokens")
-    print(f"- 设备: {device}")
+    def make_engine(max_num_seqs: int) -> Engine:
+        # 两个模式用同一份代码，只差调度并发度
+        return Engine(
+            model,
+            SchedulerConfig(
+                max_num_seqs=max_num_seqs,
+                max_num_batched_tokens=2048,
+                enable_paged_attention=model_config is not None,
+            ),
+            device=device,
+            model_config=model_config,
+        )
 
-    # 预热
-    print("\n预热模型...")
-    warmup_request = GenerationRequest(
-        prompt="Warmup",
-        prompt_token_ids=torch.tensor(tokenizer.encode("Warmup")),
-        max_tokens=5,
+    # 预热（首次 forward 会触发 Triton 内核编译，不应计入计时）
+    make_engine(8).generate_batch(_make_requests(["Warmup"], tokenizer, 5))
+
+    # 串行：每轮只调度 1 个序列
+    t_serial, tokens_serial = run_engine(
+        make_engine(1), _make_requests(prompts, tokenizer, max_tokens)
     )
-    generator.generate(warmup_request, verbose=False)
+    report("串行（max_num_seqs=1）", t_serial, tokens_serial, len(prompts))
 
-    # 运行基准测试
-    time_serial, tokens_serial = benchmark_serial_generation(
-        generator, tokenizer, prompts, max_tokens
+    # 批处理：每轮最多 8 个序列
+    t_batch, tokens_batch = run_engine(
+        make_engine(8), _make_requests(prompts, tokenizer, max_tokens)
     )
+    report("Continuous Batching（max_num_seqs=8）", t_batch, tokens_batch, len(prompts))
 
-    time_batched, tokens_batched = benchmark_continuous_batching(
-        engine, tokenizer, prompts, max_tokens
-    )
-
-    # 对比结果
     print("\n" + "=" * 70)
-    print("性能对比")
+    print(
+        f"加速比: {t_serial / t_batch:.2f}x    "
+        f"吞吐提升: {(tokens_batch / t_batch) / (tokens_serial / t_serial):.2f}x"
+    )
     print("=" * 70)
-
-    speedup = time_serial / time_batched
-    throughput_improvement = (tokens_batched / time_batched) / (tokens_serial / time_serial)
-
-    print("\n串行生成:")
-    print(f"  耗时: {time_serial:.2f}s")
-    print(f"  吞吐量: {tokens_serial / time_serial:.1f} tokens/s")
-
-    print("\nContinuous Batching:")
-    print(f"  耗时: {time_batched:.2f}s")
-    print(f"  吞吐量: {tokens_batched / time_batched:.1f} tokens/s")
-
-    print("\n性能提升:")
-    print(f"  加速比: {speedup:.2f}x")
-    print(f"  吞吐量提升: {throughput_improvement:.2f}x")
-
-    if speedup > 1.5:
-        print("\n✅ Continuous Batching 带来了显著的性能提升！")
-    elif speedup > 1.0:
-        print("\n✓ Continuous Batching 有一定性能提升")
-    else:
-        print("\n⚠️ 注意：在小批量场景下，性能提升可能不明显")
-        print("   建议增加批量大小或使用更长的序列以体现优势")
-
-    print("\n" + "=" * 70)
 
 
 if __name__ == "__main__":
