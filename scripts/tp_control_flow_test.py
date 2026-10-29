@@ -49,15 +49,6 @@ def build_tiny_model(device: str):
     return model, config
 
 
-class _DummyTokenizer:
-    """AsyncEngine 只把它存起来备用，控制流测试不需要真正的分词"""
-
-    eos_token_id = None
-
-    def decode(self, token_ids, skip_special_tokens: bool = True) -> str:
-        return ""
-
-
 def main() -> int:
     rank = int(os.environ["RANK"])
     local_rank = int(os.environ.get("LOCAL_RANK", rank))
@@ -101,7 +92,7 @@ def main() -> int:
         device=device,
         model_config=config,
     )
-    async_engine = AsyncEngine(engine, _DummyTokenizer())  # type: ignore[arg-type]
+    async_engine = AsyncEngine(engine)
     async_engine.start()
     log("engine started")
 

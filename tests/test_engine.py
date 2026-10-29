@@ -63,45 +63,6 @@ def test_engine_generate_multiple_calls(engine):
 
 
 # ============================================================================
-# 流式生成测试
-# ============================================================================
-
-
-def test_engine_generate_stream(engine):
-    """测试流式生成"""
-    request = create_request(prompt_len=10, max_tokens=5)
-
-    tokens = []
-    logprobs = []
-
-    for token_id, logprob in engine.generate_stream(request):
-        tokens.append(token_id)
-        logprobs.append(logprob)
-
-    assert len(tokens) == 5
-    assert len(logprobs) == 5
-    assert all(isinstance(t, int) for t in tokens)
-    assert all(isinstance(lp, float) for lp in logprobs)
-
-
-def test_engine_stream_early_stop(engine):
-    """测试流式生成提前停止"""
-    request = create_request(prompt_len=10, max_tokens=10)
-    request.stop_sequences = [[500]]  # 假设会生成这个 token
-
-    tokens = []
-    for token_id, _logprob in engine.generate_stream(request):
-        tokens.append(token_id)
-        # 手动提前中止
-        if len(tokens) >= 3:
-            engine.abort_request(request.request_id)
-            break
-
-    # 应该生成了至少 3 个 token
-    assert len(tokens) >= 3
-
-
-# ============================================================================
 # 批量生成测试
 # ============================================================================
 
@@ -183,14 +144,10 @@ def test_engine_abort_request(engine):
         create_request(prompt_len=10, max_tokens=10),
     ]
 
-    # 添加两个请求
+    # 添加两个请求并推进一步（prefill → running）
     for req in requests:
-        engine.scheduler.add_request(req)
-
-    # 执行一步
-    sched_output = engine.scheduler.schedule()
-    running_sequences = {req_id: seq for req_id, (req, seq) in engine.scheduler.running.items()}
-    engine.model_runner.execute_model(sched_output, running_sequences)
+        engine.add_request(req)
+    engine.step()
 
     # 中止第一个
     engine.abort_request(requests[0].request_id)

@@ -1,30 +1,46 @@
-"""Inference engine that integrates Scheduler and ModelRunner."""
+"""Engine：把 Scheduler 与 ModelRunner 串成"一步"推理。
+
+整个系统的生成循环只有这一个原语——`Engine.step()`：
+
+    schedule()  → 决定本步算哪些序列
+    execute()   → 前向 + 采样
+    update()    → 写回 token、判断停止、释放 block
+
+同步 API（`generate` / `generate_batch`）只是反复调用 `step()` 的收集器；
+`AsyncEngine` 在后台线程里调用同一个 `step()`。两者不各自实现循环。
+"""
 
 import dataclasses
 import logging
-from collections.abc import Iterator
+from dataclasses import dataclass, field
 
 import torch
 
-from minillm.model_runner import ModelRunner
+from minillm.model_runner import ModelRunner, ModelRunnerOutput
 from minillm.models.base_model import BaseModel
 from minillm.scheduler import Scheduler, SchedulerConfig
 from minillm.sequence import GenerationRequest, Sequence
 
 logger = logging.getLogger(__name__)
 
+__all__ = ["Engine", "StepResult"]
+
+
+@dataclass
+class StepResult:
+    """一步的产出。
+
+    Attributes:
+        tokens: {request_id: (token_id, logprob)}，本步每个活跃序列采出的 token
+        finished: 本步完成的序列（已在 Scheduler 里释放 block）
+    """
+
+    tokens: dict[str, tuple[int, float]] = field(default_factory=dict)
+    finished: list[Sequence] = field(default_factory=list)
+
 
 class Engine:
-    """
-    推理引擎
-
-    集成 Scheduler 和 ModelRunner，提供高级 API
-
-    使用示例:
-        engine = Engine(model, config)
-        request = GenerationRequest(prompt="Hello", prompt_token_ids=...)
-        sequence = engine.generate(request)
-    """
+    """推理引擎：一次 continuous batching 迭代的编排者。"""
 
     def __init__(
         self,
@@ -36,188 +52,103 @@ class Engine:
         """
         Args:
             model: 语言模型
-            scheduler_config: 调度器配置（None 使用默认配置）
-            device: 设备（cuda/cpu）
-            model_config: 模型配置（用于 PagedAttention 的 BlockManager 初始化）
+            scheduler_config: 调度配置（None 用默认值）
+            device: 设备（cuda / cuda:N / cpu）
+            model_config: 模型配置，初始化 PagedAttention 的物理 KV 池时用
         """
         self.model = model
         self.device = device
 
-        # 初始化组件
-        if scheduler_config is None:
-            scheduler_config = SchedulerConfig()
+        config = scheduler_config or SchedulerConfig()
 
-        # 模型声明不支持 PagedAttention 时自动降级为传统 KV cache
-        # （如 Qwen3.5：GDN 线性注意力层持有 recurrent state，无法分页）
-        if scheduler_config.enable_paged_attention and not getattr(
-            model, "supports_paged_attention", True
-        ):
+        # 模型声明不支持 PagedAttention 时自动降级（Qwen3.5 的 GDN 层持有
+        # recurrent state，无法分页）。判断只在这里做一次。
+        if config.enable_paged_attention and not model.supports_paged_attention:
             logger.warning(
-                "%s 不支持 PagedAttention，已自动切换为传统 KV cache",
-                type(model).__name__,
+                "%s 不支持 PagedAttention，已自动切换为传统 KV cache", type(model).__name__
             )
-            scheduler_config = dataclasses.replace(scheduler_config, enable_paged_attention=False)
+            config = dataclasses.replace(config, enable_paged_attention=False)
 
-        # KV cache 的 dtype 必须跟随模型实际 dtype（而非 config 中的声明值，
-        # 因为 load_model 可能被显式指定为其他 dtype）
+        # KV cache 的 dtype 必须跟随模型实际 dtype（load_model 可能被显式指定）
         model_dtype = next(model.parameters(), torch.empty(0)).dtype
         self.scheduler = Scheduler(
-            scheduler_config,
-            model_config=model_config,
-            model_dtype=model_dtype,
-            # 张量并行下必须是具体设备（cuda:N），否则 KV cache 会落到 device 0
-            device=device,
+            config, model_config=model_config, model_dtype=model_dtype, device=device
         )
         self.model_runner = ModelRunner(
             model, device=device, block_manager=self.scheduler.get_block_manager()
         )
 
-    def generate(self, request: GenerationRequest) -> Sequence:
-        """
-        同步生成单个请求
+    # ---- 请求入口 --------------------------------------------------------
 
-        Args:
-            request: 生成请求
+    def add_request(self, request: GenerationRequest) -> None:
+        """接收一个请求：在这里创建它的运行态 `Sequence` 并入队。"""
+        self.scheduler.add(Sequence(request=request))
 
-        Returns:
-            完成的 Sequence
-        """
-        # 添加请求
-        self.scheduler.add_request(request)
+    def abort_request(self, request_id: str) -> Sequence | None:
+        """中止请求，返回被中止的序列（找不到返回 None）。"""
+        return self.scheduler.abort(request_id)
 
-        # 生成循环
-        while self.scheduler.has_unfinished_requests():
-            # 调度
-            sched_output = self.scheduler.schedule()
+    @property
+    def has_unfinished(self) -> bool:
+        return self.scheduler.has_unfinished
 
-            if sched_output.is_empty:
-                break
-
-            # 准备运行中的序列
-            running_sequences = {
-                req_id: seq for req_id, (req, seq) in self.scheduler.running.items()
-            }
-
-            # 执行模型
-            model_output = self.model_runner.execute_model(sched_output, running_sequences)
-
-            # 更新状态
-            finished = self.scheduler.update_from_output(sched_output, model_output)
-
-            # 如果请求完成，返回结果
-            for seq in finished:
-                if seq.request_id == request.request_id:
-                    return seq
-
-        # 如果循环结束还未完成，获取最终状态
-        sequence = self.scheduler.get_sequence(request.request_id)
-        if sequence is None:
-            raise RuntimeError(f"Request {request.request_id} not found")
-
-        return sequence
-
-    def generate_stream(self, request: GenerationRequest) -> Iterator[tuple[int, float]]:
-        """
-        流式生成单个请求
-
-        Args:
-            request: 生成请求
-
-        Yields:
-            (token_id, logprob) 元组
-        """
-        # 添加请求
-        self.scheduler.add_request(request)
-
-        # 生成循环
-        while self.scheduler.has_unfinished_requests():
-            # 调度
-            sched_output = self.scheduler.schedule()
-
-            if sched_output.is_empty:
-                break
-
-            # 准备运行中的序列
-            running_sequences = {
-                req_id: seq for req_id, (req, seq) in self.scheduler.running.items()
-            }
-
-            # 执行模型
-            model_output = self.model_runner.execute_model(sched_output, running_sequences)
-
-            # 更新状态
-            finished = self.scheduler.update_from_output(sched_output, model_output)
-
-            # 如果本请求有输出，yield
-            if request.request_id in model_output.sampled_token_ids:
-                token_id = model_output.sampled_token_ids[request.request_id]
-                logprob = model_output.logprobs[request.request_id]
-                yield (token_id, logprob)
-
-            # 检查是否完成
-            for seq in finished:
-                if seq.request_id == request.request_id:
-                    return
-
-    def generate_batch(self, requests: list[GenerationRequest]) -> list[Sequence]:
-        """
-        批量生成多个请求
-
-        利用 continuous batching 并发处理
-
-        Args:
-            requests: 请求列表
-
-        Returns:
-            完成的序列列表
-        """
-        # 添加所有请求
-        for request in requests:
-            self.scheduler.add_request(request)
-
-        # 记录请求 ID
-        request_ids = {req.request_id for req in requests}
-        completed_sequences = {}
-
-        # 生成循环
-        while self.scheduler.has_unfinished_requests():
-            # 调度
-            sched_output = self.scheduler.schedule()
-
-            if sched_output.is_empty:
-                break
-
-            # 准备运行中的序列
-            running_sequences = {
-                req_id: seq for req_id, (req, seq) in self.scheduler.running.items()
-            }
-
-            # 执行模型
-            model_output = self.model_runner.execute_model(sched_output, running_sequences)
-
-            # 更新状态
-            finished = self.scheduler.update_from_output(sched_output, model_output)
-
-            # 收集完成的序列
-            for seq in finished:
-                if seq.request_id in request_ids:
-                    completed_sequences[seq.request_id] = seq
-
-            # 如果所有请求都完成，退出
-            if len(completed_sequences) == len(requests):
-                break
-
-        # 按原始顺序返回
-        return [completed_sequences[req.request_id] for req in requests]
-
-    def abort_request(self, request_id: str) -> None:
-        """中止请求"""
-        self.scheduler.abort_request(request_id)
+    def get_sequence(self, request_id: str) -> Sequence | None:
+        return self.scheduler.get_sequence(request_id)
 
     def get_stats(self) -> dict:
-        """获取引擎统计信息"""
-        return {
-            "num_waiting": self.scheduler.num_waiting_requests(),
-            "num_running": self.scheduler.num_running_requests(),
-            "num_finished": self.scheduler.num_finished_requests(),
+        return self.scheduler.stats()
+
+    # ---- 唯一的生成原语 --------------------------------------------------
+
+    def step(self) -> StepResult:
+        """推进一步：调度一批 → 前向采样 → 更新状态。
+
+        非线程安全：同一时刻只允许一个驱动者（同步 API 或 AsyncEngine 的
+        worker 线程，不能两者并用）。
+        """
+        plan = self.scheduler.schedule()
+        if plan.is_empty:
+            return StepResult()
+
+        output: ModelRunnerOutput = self.model_runner.execute(plan, self.scheduler.running)
+        finished = self.scheduler.update_from_output(plan, output)
+
+        tokens = {
+            rid: (token_id, output.logprobs[rid])
+            for rid, token_id in output.sampled_token_ids.items()
         }
+        return StepResult(tokens=tokens, finished=finished)
+
+    # ---- 同步便捷 API（建立在 step 之上）--------------------------------
+
+    def generate(self, request: GenerationRequest) -> Sequence:
+        """同步生成单个请求，返回完成的 Sequence。"""
+        self.add_request(request)
+        while self.has_unfinished:
+            for sequence in self.step().finished:
+                if sequence.request_id == request.request_id:
+                    return sequence
+
+        final = self.get_sequence(request.request_id)
+        if final is None:
+            raise RuntimeError(f"Request {request.request_id} 未找到")
+        return final
+
+    def generate_batch(self, requests: list[GenerationRequest]) -> list[Sequence]:
+        """同步生成一批请求（共享同一个 continuous batching 批次）。"""
+        for request in requests:
+            self.add_request(request)
+
+        finished: dict[str, Sequence] = {}
+        while self.has_unfinished and len(finished) < len(requests):
+            for sequence in self.step().finished:
+                finished[sequence.request_id] = sequence
+
+        # 按调用方给的顺序返回；被中止的请求从 scheduler 的 finished 里补
+        results: list[Sequence] = []
+        for request in requests:
+            found = finished.get(request.request_id) or self.get_sequence(request.request_id)
+            if found is None:
+                raise RuntimeError(f"Request {request.request_id} 未找到")
+            results.append(found)
+        return results

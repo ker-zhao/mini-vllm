@@ -302,8 +302,9 @@ def test_async_engine_end_marker_carries_finish_reason():
 
     result_queue: Queue = Queue()
     seq = Sequence(
-        request_id="req-1",
-        prompt_token_ids=torch.tensor([1, 2]),
+        request=GenerationRequest(
+            prompt="hi", prompt_token_ids=torch.tensor([1, 2]), max_tokens=4, request_id="req-1"
+        ),
         generated_token_ids=[10, 11, 12],
         finish_reason="stop_token",
         stop_token_len=1,

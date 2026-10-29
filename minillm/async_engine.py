@@ -51,7 +51,6 @@ from minillm.distributed.commands import (
 from minillm.distributed.switch import get_tp_context, is_driver, use_tp
 from minillm.engine import Engine
 from minillm.sequence import GenerationRequest, Sequence
-from minillm.tokenizer import TokenizerWrapper
 
 logger = logging.getLogger(__name__)
 
@@ -135,7 +134,7 @@ class AsyncEngine:
     封装同步 Engine，提供线程安全的异步推理能力。
 
     使用示例：
-        async_engine = AsyncEngine(engine, tokenizer)
+        async_engine = AsyncEngine(engine)
         async_engine.start()
 
         # 非流式
@@ -153,21 +152,14 @@ class AsyncEngine:
         async_engine.stop()
     """
 
-    def __init__(
-        self,
-        engine: Engine,
-        tokenizer: TokenizerWrapper,
-        request_queue_size: int = 100,
-    ):
+    def __init__(self, engine: Engine, request_queue_size: int = 100):
         """初始化异步引擎
 
         Args:
-            engine: 同步推理引擎
-            tokenizer: Tokenizer（用于流式解码）
+            engine: 同步推理引擎（tokenizer 由 service 层持有，这里不需要）
             request_queue_size: 请求队列最大长度
         """
         self.engine = engine
-        self.tokenizer = tokenizer
         self._device = engine.device
         self._tp = use_tp()
 
@@ -216,7 +208,7 @@ class AsyncEngine:
         """
         if not self._running:
             logger.warning("AsyncEngine not running")
-            self._cleanup_pending_requests()
+            self._fail_pending_requests(RuntimeError("AsyncEngine stopped with pending requests"))
             return
 
         logger.info("Stopping AsyncEngine...")
@@ -232,7 +224,7 @@ class AsyncEngine:
                 logger.info("Background thread exited")
 
         self._running = False
-        self._cleanup_pending_requests()
+        self._fail_pending_requests(RuntimeError("AsyncEngine stopped with pending requests"))
 
         logger.info("AsyncEngine stopped")
 
@@ -249,7 +241,7 @@ class AsyncEngine:
     def abort_request(self, request_id: str) -> None:
         """中止一个请求。
 
-        走指令队列而不是直接调用 ``scheduler.abort_request``：HTTP 线程若在
+        走指令队列而不是直接调用 ``scheduler.abort``：HTTP 线程若在
         worker 正做集合通信时修改调度状态，会让各 rank 立刻分叉。
         """
         self._enqueue_command(AbortRequestCommand(request_id))
@@ -394,9 +386,6 @@ class AsyncEngine:
                 if tick.shutdown:
                     break
 
-                # 认领那些绕过 update_from_output 直接进入 finished 的序列（如 abort）
-                self._reconcile_finished_requests()
-
                 if not tick.should_step:
                     # 没有请求时短暂休眠，避免空转
                     time.sleep(0.001)
@@ -413,7 +402,7 @@ class AsyncEngine:
                 except Exception as e:
                     logger.error(f"Error in generation step: {e}", exc_info=True)
                     # 通知所有待处理的请求失败
-                    self._fail_all_pending_requests(e)
+                    self._fail_pending_requests(e)
                     # 把 Shutdown 投回队列，让下一轮 tick 广播出去，
                     # 从而使其它 rank 也能退出，而不是卡到超时
                     if self._tp:
@@ -529,7 +518,9 @@ class AsyncEngine:
                 return True
 
             if isinstance(command, AbortRequestCommand):
-                self.engine.scheduler.abort_request(command.request_id)
+                sequence = self.engine.abort_request(command.request_id)
+                if sequence is not None:
+                    self._handle_finished_sequence(sequence)
                 continue
 
             if isinstance(command, AddRequestCommand):
@@ -537,123 +528,24 @@ class AsyncEngine:
                 if request is None:
                     # follower：用广播来的字段重建出与 driver 等价的请求
                     request = command.to_request(self._device)
-                self.engine.scheduler.add_request(request)
+                self.engine.add_request(request)
 
         return False
 
-    def _reconcile_finished_requests(self) -> None:
-        """认领绕过 ``update_from_output`` 直接进入 ``finished`` 的序列。
-
-        ``Scheduler.abort_request`` 会把被中止的序列直接写进
-        ``scheduler.finished``，不经过 ``update_from_output``。若不在这里主动
-        认领，调用方的 Future / 流式生成器将永远等不到终止信号。
-
-        非 driver rank 没有 ``_pending_requests``，此方法直接返回。
-        """
-        if not self._pending_requests:
-            return
-
-        for request_id in list(self._pending_requests):
-            sequence = self.engine.scheduler.finished.get(request_id)
-            if sequence is not None:
-                self._handle_finished_sequence(sequence)
-
     def _has_pending_requests(self) -> bool:
-        """检查是否有待处理的请求"""
-        has_requests = self.engine.scheduler.has_unfinished_requests()
-        # 如果 scheduler 说没有，但我们的字典里还有，记录警告
-        if not has_requests and len(self._pending_requests) > 0:
-            logger.warning(
-                f"Scheduler reports no unfinished requests, but we have "
-                f"{len(self._pending_requests)} pending requests in dict"
-            )
-        return has_requests
+        return self.engine.has_unfinished
 
     def _step(self) -> None:
-        """执行一步统一的生成
+        """执行一步：唯一实现是 `Engine.step()`。"""
+        result = self.engine.step()
 
-        关键：只执行一次，处理所有请求的批次
-        """
-        logger.debug(
-            f"[AsyncEngine._step] Before schedule - "
-            f"pending_requests={len(self._pending_requests)}, "
-            f"waiting={len(self.engine.scheduler.waiting)}, "
-            f"running={len(self.engine.scheduler.running)}"
-        )
-
-        # 调度
-        sched_output = self.engine.scheduler.schedule()
-
-        if sched_output.is_empty:
-            logger.error(
-                f"[AsyncEngine._step] ⚠️ Scheduler returned EMPTY output! "
-                f"This should NOT happen if has_unfinished_requests() is True. "
-                f"State: waiting={len(self.engine.scheduler.waiting)}, "
-                f"running={len(self.engine.scheduler.running)}, "
-                f"pending_requests={len(self._pending_requests)}"
-            )
-            # 打印详细状态
-            if len(self.engine.scheduler.waiting) > 0:
-                logger.error(
-                    f"[AsyncEngine._step] Waiting requests: "
-                    f"{[req.request_id for req in self.engine.scheduler.waiting]}"
-                )
-            if len(self.engine.scheduler.running) > 0:
-                logger.error(
-                    f"[AsyncEngine._step] Running requests: "
-                    f"{list(self.engine.scheduler.running.keys())}"
-                )
-            return
-
-        logger.debug(
-            f"[AsyncEngine._step] Scheduled {len(sched_output.scheduled_requests)} requests, "
-            f"ignored={len(sched_output.ignored_requests)}"
-        )
-
-        # 准备运行中的序列
-        running_sequences = {
-            req_id: seq for req_id, (req, seq) in self.engine.scheduler.running.items()
-        }
-
-        # 执行模型（关键：只执行一次，处理所有请求的批次）
-        model_output = self.engine.model_runner.execute_model(sched_output, running_sequences)
-
-        # 更新状态
-        finished = self.engine.scheduler.update_from_output(sched_output, model_output)
-
-        if len(finished) > 0:
-            logger.debug(
-                f"[AsyncEngine._step] {len(finished)} requests finished: "
-                f"{[seq.request_id for seq in finished]}"
-            )
-
-        # 处理流式请求的增量输出
-        self._handle_stream_outputs(model_output)
-
-        # 处理完成的请求
-        for seq in finished:
-            self._handle_finished_sequence(seq)
-
-    def _handle_stream_outputs(self, model_output) -> None:
-        """处理流式请求的增量输出
-
-        Args:
-            model_output: ModelRunnerOutput，包含本步生成的 token
-        """
-        for request_id, token_id in model_output.sampled_token_ids.items():
-            # 检查是否为流式请求
+        for request_id, (token_id, logprob) in result.tokens.items():
             pending = self._pending_requests.get(request_id)
-            if pending is None or not pending.is_stream:
-                continue
-
-            # 获取 logprob
-            logprob = model_output.logprobs.get(request_id, 0.0)
-
-            # 放入结果队列
-            try:
+            if pending is not None and pending.is_stream:
                 pending.put_stream((token_id, logprob))
-            except Exception as e:
-                logger.error(f"Error putting token to result queue for {request_id}: {e}")
+
+        for sequence in result.finished:
+            self._handle_finished_sequence(sequence)
 
     def _handle_finished_sequence(self, seq: Sequence) -> None:
         """处理完成的请求
@@ -694,43 +586,22 @@ class AsyncEngine:
             except Exception as e:
                 logger.error(f"Error setting future result for {request_id}: {e}")
 
-    def _fail_all_pending_requests(self, error: Exception) -> None:
-        """通知所有待处理的请求失败
-
-        Args:
-            error: 错误异常
-        """
-        for _request_id, pending in list(self._pending_requests.items()):
-            if pending.is_stream:
-                with contextlib.suppress(Exception):
-                    pending.put_stream(error)
-                    pending.put_stream(StreamEnd())
-            else:
-                with contextlib.suppress(Exception):
-                    pending.set_future_exception(error)
-
-        self._pending_requests.clear()
-        logger.warning(f"Failed all pending requests due to: {error}")
-
-    def _cleanup_pending_requests(self) -> None:
-        """清理未完成的请求"""
-        if not self._pending_requests:
+    def _fail_pending_requests(self, error: BaseException) -> None:
+        """让所有还在排队的请求以 error 结束（停机或 worker 崩溃时调用）。"""
+        count = len(self._pending_requests)
+        if count == 0:
             return
 
-        error = RuntimeError("AsyncEngine stopped with pending requests")
-
-        for _request_id, pending in self._pending_requests.items():
-            if pending.is_stream:
-                with contextlib.suppress(Exception):
+        for pending in self._pending_requests.values():
+            with contextlib.suppress(Exception):
+                if pending.is_stream:
                     pending.put_stream(error)
                     pending.put_stream(StreamEnd())
-            else:
-                with contextlib.suppress(Exception):
+                else:
                     pending.set_future_exception(error)
 
-        count = len(self._pending_requests)
         self._pending_requests.clear()
-        logger.warning(f"Cleaned up {count} pending requests")
+        logger.warning("已让 %d 个待处理请求失败：%s", count, error)
 
     def get_stats(self) -> dict:
         """获取统计信息

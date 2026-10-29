@@ -102,7 +102,7 @@ class InferenceService:
         )
 
         # 包装为 AsyncEngine
-        self.async_engine = AsyncEngine(engine, tokenizer)
+        self.async_engine = AsyncEngine(engine)
         self.async_engine.start()
 
         # 统计信息

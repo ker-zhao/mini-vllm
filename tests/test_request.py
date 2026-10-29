@@ -1,19 +1,11 @@
-"""测试增强的 GenerationRequest 和 RequestStatus"""
+"""测试 GenerationRequest"""
 
 import time
 
 import pytest
 import torch
 
-from minillm.sequence import GenerationRequest, RequestStatus
-
-
-def test_request_status_enum():
-    """测试 RequestStatus 枚举"""
-    assert RequestStatus.WAITING == "waiting"
-    assert RequestStatus.RUNNING == "running"
-    assert RequestStatus.FINISHED == "finished"
-    assert RequestStatus.ABORTED == "aborted"
+from minillm.sequence import GenerationRequest
 
 
 def test_request_default_values():
@@ -23,9 +15,7 @@ def test_request_default_values():
         prompt_token_ids=torch.tensor([1, 2, 3]),
     )
 
-    assert request.status == RequestStatus.WAITING
     assert request.priority == 0
-    assert request.num_computed_tokens == 0
     assert request.arrival_time <= time.time()
     assert request.request_id is not None
 
@@ -38,16 +28,12 @@ def test_request_custom_values():
         prompt_token_ids=torch.tensor([1, 2, 3, 4, 5]),
         max_tokens=50,
         temperature=0.7,
-        status=RequestStatus.RUNNING,
         priority=5,
-        num_computed_tokens=3,
         arrival_time=arrival,
         request_id="custom-id",
     )
 
-    assert request.status == RequestStatus.RUNNING
     assert request.priority == 5
-    assert request.num_computed_tokens == 3
     assert request.arrival_time == arrival
     assert request.request_id == "custom-id"
 

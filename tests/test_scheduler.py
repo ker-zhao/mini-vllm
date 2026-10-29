@@ -15,7 +15,7 @@ import torch
 
 from minillm.model_runner import ModelRunner, ModelRunnerOutput
 from minillm.scheduler import Scheduler, SchedulerConfig, SchedulingPolicy
-from minillm.sequence import GenerationRequest, RequestStatus
+from minillm.sequence import GenerationRequest, Sequence
 
 # ============================================================================
 # Fixtures
@@ -67,6 +67,13 @@ def create_request(
     )
 
 
+def enqueue(scheduler: Scheduler, request: GenerationRequest) -> Sequence:
+    """把请求包装成 Sequence 入队（生产代码里由 Engine.add_request 完成）"""
+    sequence = Sequence(request=request)
+    scheduler.add(sequence)
+    return sequence
+
+
 # ============================================================================
 # 单元测试：基础功能
 # ============================================================================
@@ -83,11 +90,10 @@ def test_scheduler_initialization(scheduler, scheduler_config):
 def test_add_single_request(scheduler):
     """测试添加单个请求"""
     request = create_request(prompt_len=10)
-    scheduler.add_request(request)
+    enqueue(scheduler, request)
 
-    assert scheduler.num_waiting_requests() == 1
-    assert scheduler.num_running_requests() == 0
-    assert request.status == RequestStatus.WAITING
+    assert len(scheduler.waiting) == 1
+    assert len(scheduler.running) == 0
 
 
 def test_add_multiple_requests(scheduler):
@@ -95,10 +101,10 @@ def test_add_multiple_requests(scheduler):
     requests = [create_request(prompt_len=i * 5) for i in range(1, 4)]
 
     for req in requests:
-        scheduler.add_request(req)
+        enqueue(scheduler, req)
 
-    assert scheduler.num_waiting_requests() == 3
-    assert scheduler.num_running_requests() == 0
+    assert len(scheduler.waiting) == 3
+    assert len(scheduler.running) == 0
 
 
 # ============================================================================
@@ -111,7 +117,7 @@ def test_schedule_empty(scheduler):
     output = scheduler.schedule()
 
     assert output.is_empty
-    assert output.num_scheduled_requests == 0
+    assert len(output.scheduled_requests) == 0
     assert output.num_prefill_tokens == 0
     assert output.num_decode_tokens == 0
 
@@ -119,15 +125,15 @@ def test_schedule_empty(scheduler):
 def test_schedule_single_request(scheduler):
     """测试调度单个请求"""
     request = create_request(prompt_len=10)
-    scheduler.add_request(request)
+    enqueue(scheduler, request)
 
     output = scheduler.schedule()
 
-    assert output.num_scheduled_requests == 1
+    assert len(output.scheduled_requests) == 1
     assert output.num_prefill_tokens == 10
     assert output.num_decode_tokens == 0
-    assert scheduler.num_running_requests() == 1
-    assert scheduler.num_waiting_requests() == 0
+    assert len(scheduler.running) == 1
+    assert len(scheduler.waiting) == 0
 
 
 def test_schedule_multiple_requests(scheduler):
@@ -139,14 +145,14 @@ def test_schedule_multiple_requests(scheduler):
     ]
 
     for req in requests:
-        scheduler.add_request(req)
+        enqueue(scheduler, req)
 
     output = scheduler.schedule()
 
-    assert output.num_scheduled_requests == 3
+    assert len(output.scheduled_requests) == 3
     assert output.num_prefill_tokens == 45  # 10 + 20 + 15
     assert output.num_decode_tokens == 0
-    assert scheduler.num_running_requests() == 3
+    assert len(scheduler.running) == 3
 
 
 def test_schedule_respects_max_num_seqs(scheduler):
@@ -155,13 +161,13 @@ def test_schedule_respects_max_num_seqs(scheduler):
     requests = [create_request(prompt_len=10) for _ in range(5)]
 
     for req in requests:
-        scheduler.add_request(req)
+        enqueue(scheduler, req)
 
     output = scheduler.schedule()
 
-    assert output.num_scheduled_requests == 4
-    assert scheduler.num_running_requests() == 4
-    assert scheduler.num_waiting_requests() == 1
+    assert len(output.scheduled_requests) == 4
+    assert len(scheduler.running) == 4
+    assert len(scheduler.waiting) == 1
     assert len(output.ignored_requests) == 1
 
 
@@ -175,21 +181,21 @@ def test_schedule_respects_max_batched_tokens(scheduler):
     ]
 
     for req in requests:
-        scheduler.add_request(req)
+        enqueue(scheduler, req)
 
     output = scheduler.schedule()
 
     # 只能调度前 2 个（100 tokens），第 3 个被忽略
-    assert output.num_scheduled_requests == 2
+    assert len(output.scheduled_requests) == 2
     assert output.num_prefill_tokens == 100
-    assert scheduler.num_waiting_requests() == 1
+    assert len(scheduler.waiting) == 1
 
 
 def test_schedule_decode_phase(scheduler):
     """测试 decode 阶段调度"""
     # 先添加并调度一个请求
     request = create_request(prompt_len=10, max_tokens=5)
-    scheduler.add_request(request)
+    enqueue(scheduler, request)
     output1 = scheduler.schedule()
 
     # 模拟 prefill 完成
@@ -202,7 +208,7 @@ def test_schedule_decode_phase(scheduler):
     # 第二次调度应该处于 decode 阶段
     output2 = scheduler.schedule()
 
-    assert output2.num_scheduled_requests == 1
+    assert len(output2.scheduled_requests) == 1
     assert output2.num_prefill_tokens == 0
     assert output2.num_decode_tokens == 1  # Decode 阶段每次 1 token
 
@@ -211,7 +217,7 @@ def test_schedule_mixed_prefill_decode(scheduler):
     """测试混合 prefill + decode 调度"""
     # 添加第一个请求并开始生成
     req1 = create_request(prompt_len=10, max_tokens=5)
-    scheduler.add_request(req1)
+    enqueue(scheduler, req1)
     output1 = scheduler.schedule()
 
     model_output1 = ModelRunnerOutput(
@@ -222,12 +228,12 @@ def test_schedule_mixed_prefill_decode(scheduler):
 
     # 添加第二个新请求
     req2 = create_request(prompt_len=20)
-    scheduler.add_request(req2)
+    enqueue(scheduler, req2)
 
     # 调度：req1 decode + req2 prefill
     output2 = scheduler.schedule()
 
-    assert output2.num_scheduled_requests == 2
+    assert len(output2.scheduled_requests) == 2
     assert output2.num_prefill_tokens == 20
     assert output2.num_decode_tokens == 1
 
@@ -240,7 +246,7 @@ def test_schedule_mixed_prefill_decode(scheduler):
 def test_update_from_output_prefill(scheduler):
     """测试 prefill 阶段状态更新"""
     request = create_request(prompt_len=10)
-    scheduler.add_request(request)
+    enqueue(scheduler, request)
     sched_output = scheduler.schedule()
 
     # 模拟模型输出
@@ -252,7 +258,7 @@ def test_update_from_output_prefill(scheduler):
     finished = scheduler.update_from_output(sched_output, model_output)
 
     assert len(finished) == 0  # 还未完成
-    assert scheduler.num_running_requests() == 1
+    assert len(scheduler.running) == 1
 
     # 检查 sequence 状态
     sequence = scheduler.get_sequence(request.request_id)
@@ -265,7 +271,7 @@ def test_update_from_output_prefill(scheduler):
 def test_update_from_output_decode(scheduler):
     """测试 decode 阶段状态更新"""
     request = create_request(prompt_len=10, max_tokens=3)
-    scheduler.add_request(request)
+    enqueue(scheduler, request)
 
     # Prefill
     output1 = scheduler.schedule()
@@ -291,7 +297,7 @@ def test_update_from_output_decode(scheduler):
 def test_finish_by_max_tokens(scheduler):
     """测试达到 max_tokens 完成"""
     request = create_request(prompt_len=5, max_tokens=2)
-    scheduler.add_request(request)
+    enqueue(scheduler, request)
 
     # Prefill
     output1 = scheduler.schedule()
@@ -315,8 +321,8 @@ def test_finish_by_max_tokens(scheduler):
     assert sequence.finished
     assert sequence.finish_reason == "max_tokens"
     assert sequence.num_generated_tokens == 2
-    assert scheduler.num_running_requests() == 0
-    assert scheduler.num_finished_requests() == 1
+    assert len(scheduler.running) == 0
+    assert len(scheduler.finished) == 1
 
 
 def test_finish_by_stop_token(scheduler):
@@ -324,7 +330,7 @@ def test_finish_by_stop_token(scheduler):
     request = create_request(prompt_len=5, max_tokens=10)
     request.stop_sequences = [[102]]  # 设置停止序列
 
-    scheduler.add_request(request)
+    enqueue(scheduler, request)
 
     # Prefill
     output1 = scheduler.schedule()
@@ -361,7 +367,7 @@ def test_finish_by_multitoken_stop_sequence(scheduler):
     # 停止序列 "Human:" -> [33975, 25]
     request.stop_sequences = [[33975, 25]]
 
-    scheduler.add_request(request)
+    enqueue(scheduler, request)
 
     # Prefill
     output1 = scheduler.schedule()
@@ -383,7 +389,7 @@ def test_finish_by_multitoken_stop_sequence(scheduler):
         ),
     )
     assert finished == []
-    assert scheduler.num_finished_requests() == 0
+    assert len(scheduler.finished) == 0
 
     # Decode 2：补齐整个序列，此时才停止
     output3 = scheduler.schedule()
@@ -410,7 +416,7 @@ def test_stop_sequence_takes_longest_match(scheduler):
     # [7] 与 [7, 8] 都能匹配尾部，应取更长的 [7, 8]
     request.stop_sequences = [[7], [7, 8]]
 
-    scheduler.add_request(request)
+    enqueue(scheduler, request)
 
     output1 = scheduler.schedule()
     scheduler.update_from_output(
@@ -431,7 +437,7 @@ def test_stop_sequence_takes_longest_match(scheduler):
         ),
     )
 
-    assert scheduler.num_finished_requests() == 1
+    assert len(scheduler.finished) == 1
 
 
 def test_stop_sequence_partial_match_does_not_stop(scheduler):
@@ -439,7 +445,7 @@ def test_stop_sequence_partial_match_does_not_stop(scheduler):
     request = create_request(prompt_len=5, max_tokens=10)
     request.stop_sequences = [[10, 20, 30]]
 
-    scheduler.add_request(request)
+    enqueue(scheduler, request)
 
     output1 = scheduler.schedule()
     scheduler.update_from_output(
@@ -462,7 +468,7 @@ def test_stop_sequence_partial_match_does_not_stop(scheduler):
         )
         assert finished == []
 
-    assert scheduler.num_finished_requests() == 0
+    assert len(scheduler.finished) == 0
 
 
 def test_stop_sequence_can_be_skipped_by_divergent_token(scheduler):
@@ -470,7 +476,7 @@ def test_stop_sequence_can_be_skipped_by_divergent_token(scheduler):
     request = create_request(prompt_len=5, max_tokens=10)
     request.stop_sequences = [[10, 20]]
 
-    scheduler.add_request(request)
+    enqueue(scheduler, request)
 
     output1 = scheduler.schedule()
     scheduler.update_from_output(
@@ -530,7 +536,7 @@ def test_finish_by_eos_token():
     scheduler = Scheduler(config)
 
     request = create_request(prompt_len=5, max_tokens=10)
-    scheduler.add_request(request)
+    enqueue(scheduler, request)
 
     # Prefill
     output1 = scheduler.schedule()
@@ -569,7 +575,7 @@ def test_eos_token_priority_over_max_tokens():
 
     # 设置 max_tokens=2，但第一个 token 就是 EOS
     request = create_request(prompt_len=5, max_tokens=2)
-    scheduler.add_request(request)
+    enqueue(scheduler, request)
 
     # Prefill 阶段就生成 EOS token
     output1 = scheduler.schedule()
@@ -605,8 +611,8 @@ def test_fcfs_scheduling():
     req1 = create_request(prompt_len=10, priority=2)
     req2 = create_request(prompt_len=10, priority=1)
 
-    scheduler.add_request(req1)
-    scheduler.add_request(req2)
+    enqueue(scheduler, req1)
+    enqueue(scheduler, req2)
 
     output = scheduler.schedule()
 
@@ -628,8 +634,8 @@ def test_priority_scheduling():
     req1 = create_request(prompt_len=10, priority=2)
     req2 = create_request(prompt_len=10, priority=1)
 
-    scheduler.add_request(req1)
-    scheduler.add_request(req2)
+    enqueue(scheduler, req1)
+    enqueue(scheduler, req2)
 
     output = scheduler.schedule()
 
@@ -643,13 +649,13 @@ def test_priority_scheduling():
 # ============================================================================
 
 
-def test_has_unfinished_requests(scheduler):
-    """测试 has_unfinished_requests"""
-    assert not scheduler.has_unfinished_requests()
+def test_has_unfinished(scheduler):
+    """测试 has_unfinished"""
+    assert not scheduler.has_unfinished
 
     request = create_request(prompt_len=10, max_tokens=1)
-    scheduler.add_request(request)
-    assert scheduler.has_unfinished_requests()
+    enqueue(scheduler, request)
+    assert scheduler.has_unfinished
 
     # 完成请求
     output = scheduler.schedule()
@@ -659,7 +665,7 @@ def test_has_unfinished_requests(scheduler):
     )
     scheduler.update_from_output(output, model_output)
 
-    assert not scheduler.has_unfinished_requests()
+    assert not scheduler.has_unfinished
 
 
 def test_abort_request_in_waiting(scheduler):
@@ -670,14 +676,14 @@ def test_abort_request_in_waiting(scheduler):
     若只是把它从 waiting 队列里移除，调用方会永远阻塞。
     """
     request = create_request(prompt_len=10)
-    scheduler.add_request(request)
+    enqueue(scheduler, request)
 
-    assert scheduler.num_waiting_requests() == 1
+    assert len(scheduler.waiting) == 1
 
-    scheduler.abort_request(request.request_id)
+    scheduler.abort(request.request_id)
 
-    assert scheduler.num_waiting_requests() == 0
-    assert scheduler.num_finished_requests() == 1
+    assert len(scheduler.waiting) == 0
+    assert len(scheduler.finished) == 1
 
     sequence = scheduler.get_sequence(request.request_id)
     assert sequence is not None
@@ -688,15 +694,15 @@ def test_abort_request_in_waiting(scheduler):
 def test_abort_request_in_running(scheduler):
     """测试中止运行中的请求"""
     request = create_request(prompt_len=10)
-    scheduler.add_request(request)
+    enqueue(scheduler, request)
     scheduler.schedule()
 
-    assert scheduler.num_running_requests() == 1
+    assert len(scheduler.running) == 1
 
-    scheduler.abort_request(request.request_id)
+    scheduler.abort(request.request_id)
 
-    assert scheduler.num_running_requests() == 0
-    assert scheduler.num_finished_requests() == 1
+    assert len(scheduler.running) == 0
+    assert len(scheduler.finished) == 1
 
     sequence = scheduler.get_sequence(request.request_id)
     assert sequence.finish_reason == "aborted"
@@ -711,14 +717,14 @@ def test_single_request_end_to_end(scheduler, model_runner):
     """测试单个请求的完整生成流程"""
     # 1. 添加请求
     request = create_request(prompt_len=10, max_tokens=3)
-    scheduler.add_request(request)
+    enqueue(scheduler, request)
 
-    assert scheduler.num_waiting_requests() == 1
+    assert len(scheduler.waiting) == 1
 
     generated_tokens = []
 
     # 2. 生成循环
-    while scheduler.has_unfinished_requests():
+    while scheduler.has_unfinished:
         # 调度
         sched_output = scheduler.schedule()
 
@@ -726,10 +732,10 @@ def test_single_request_end_to_end(scheduler, model_runner):
             break
 
         # 准备 running_sequences
-        running_sequences = {req_id: seq for req_id, (req, seq) in scheduler.running.items()}
+        running_sequences = dict(scheduler.running)
 
         # 执行模型
-        model_output = model_runner.execute_model(sched_output, running_sequences)
+        model_output = model_runner.execute(sched_output, running_sequences)
 
         # 更新状态
         finished = scheduler.update_from_output(sched_output, model_output)
@@ -749,8 +755,8 @@ def test_single_request_end_to_end(scheduler, model_runner):
             break
 
     # 验证最终状态
-    assert scheduler.num_finished_requests() == 1
-    assert scheduler.num_running_requests() == 0
+    assert len(scheduler.finished) == 1
+    assert len(scheduler.running) == 0
     assert len(generated_tokens) == 3
 
 
@@ -769,29 +775,29 @@ def test_multiple_requests_concurrent(scheduler, model_runner):
     ]
 
     for req in requests:
-        scheduler.add_request(req)
+        enqueue(scheduler, req)
 
-    assert scheduler.num_waiting_requests() == 3
+    assert len(scheduler.waiting) == 3
 
     step = 0
     max_steps = 20
 
     # 生成循环
-    while scheduler.has_unfinished_requests() and step < max_steps:
+    while scheduler.has_unfinished and step < max_steps:
         step += 1
 
         sched_output = scheduler.schedule()
         if sched_output.is_empty:
             break
 
-        running_sequences = {req_id: seq for req_id, (req, seq) in scheduler.running.items()}
+        running_sequences = dict(scheduler.running)
 
-        model_output = model_runner.execute_model(sched_output, running_sequences)
+        model_output = model_runner.execute(sched_output, running_sequences)
         scheduler.update_from_output(sched_output, model_output)
 
     # 验证所有请求都完成
-    assert scheduler.num_finished_requests() == 3
-    assert scheduler.num_running_requests() == 0
+    assert len(scheduler.finished) == 3
+    assert len(scheduler.running) == 0
 
     # 验证每个序列
     for req in requests:
@@ -810,47 +816,47 @@ def test_continuous_batching_add_during_generation(scheduler, model_runner):
     """测试生成过程中动态添加请求"""
     # 添加第一个请求
     req1 = create_request(prompt_len=10, max_tokens=5)
-    scheduler.add_request(req1)
+    enqueue(scheduler, req1)
 
     step = 0
 
     # 第一步：调度 req1
     sched_output = scheduler.schedule()
-    running_sequences = {req_id: seq for req_id, (req, seq) in scheduler.running.items()}
-    model_output = model_runner.execute_model(sched_output, running_sequences)
+    running_sequences = dict(scheduler.running)
+    model_output = model_runner.execute(sched_output, running_sequences)
     scheduler.update_from_output(sched_output, model_output)
 
-    assert scheduler.num_running_requests() == 1
+    assert len(scheduler.running) == 1
 
     # 第二步：在 req1 生成过程中添加 req2
     req2 = create_request(prompt_len=15, max_tokens=3)
-    scheduler.add_request(req2)
+    enqueue(scheduler, req2)
 
     sched_output = scheduler.schedule()
-    assert sched_output.num_scheduled_requests == 2  # req1 decode + req2 prefill
+    assert len(sched_output.scheduled_requests) == 2  # req1 decode + req2 prefill
     assert sched_output.num_decode_tokens == 1
     assert sched_output.num_prefill_tokens == 15
 
-    running_sequences = {req_id: seq for req_id, (req, seq) in scheduler.running.items()}
-    model_output = model_runner.execute_model(sched_output, running_sequences)
+    running_sequences = dict(scheduler.running)
+    model_output = model_runner.execute(sched_output, running_sequences)
     scheduler.update_from_output(sched_output, model_output)
 
-    assert scheduler.num_running_requests() == 2
+    assert len(scheduler.running) == 2
 
     # 继续生成直到完成
     max_steps = 20
-    while scheduler.has_unfinished_requests() and step < max_steps:
+    while scheduler.has_unfinished and step < max_steps:
         step += 1
         sched_output = scheduler.schedule()
         if sched_output.is_empty:
             break
 
-        running_sequences = {req_id: seq for req_id, (req, seq) in scheduler.running.items()}
-        model_output = model_runner.execute_model(sched_output, running_sequences)
+        running_sequences = dict(scheduler.running)
+        model_output = model_runner.execute(sched_output, running_sequences)
         scheduler.update_from_output(sched_output, model_output)
 
     # 验证两个请求都完成
-    assert scheduler.num_finished_requests() == 2
+    assert len(scheduler.finished) == 2
 
 
 def test_continuous_batching_staggered_completion(scheduler, model_runner):
@@ -863,22 +869,22 @@ def test_continuous_batching_staggered_completion(scheduler, model_runner):
     ]
 
     for req in requests:
-        scheduler.add_request(req)
+        enqueue(scheduler, req)
 
     finished_order = []
     step = 0
     max_steps = 30
 
     # 生成循环
-    while scheduler.has_unfinished_requests() and step < max_steps:
+    while scheduler.has_unfinished and step < max_steps:
         step += 1
 
         sched_output = scheduler.schedule()
         if sched_output.is_empty:
             break
 
-        running_sequences = {req_id: seq for req_id, (req, seq) in scheduler.running.items()}
-        model_output = model_runner.execute_model(sched_output, running_sequences)
+        running_sequences = dict(scheduler.running)
+        model_output = model_runner.execute(sched_output, running_sequences)
         finished = scheduler.update_from_output(sched_output, model_output)
 
         # 记录完成顺序
@@ -887,7 +893,7 @@ def test_continuous_batching_staggered_completion(scheduler, model_runner):
 
     # 验证完成
     assert len(finished_order) == 3
-    assert scheduler.num_finished_requests() == 3
+    assert len(scheduler.finished) == 3
 
     # 验证完成顺序（应该按 max_tokens 从小到大）
     assert finished_order[0] == requests[0].request_id
@@ -906,22 +912,22 @@ def test_resource_constraint_max_seqs(scheduler, model_runner):
     requests = [create_request(prompt_len=10, max_tokens=2) for _ in range(6)]
 
     for req in requests:
-        scheduler.add_request(req)
+        enqueue(scheduler, req)
 
     # 第一次调度：最多 4 个
     sched_output = scheduler.schedule()
-    assert sched_output.num_scheduled_requests == 4
-    assert scheduler.num_running_requests() == 4
-    assert scheduler.num_waiting_requests() == 2
+    assert len(sched_output.scheduled_requests) == 4
+    assert len(scheduler.running) == 4
+    assert len(scheduler.waiting) == 2
 
     # 执行一步
-    running_sequences = {req_id: seq for req_id, (req, seq) in scheduler.running.items()}
-    model_output = model_runner.execute_model(sched_output, running_sequences)
+    running_sequences = dict(scheduler.running)
+    model_output = model_runner.execute(sched_output, running_sequences)
     scheduler.update_from_output(sched_output, model_output)
 
     # 第二次调度：仍然是 4 个在运行
     sched_output = scheduler.schedule()
-    assert sched_output.num_scheduled_requests == 4
+    assert len(sched_output.scheduled_requests) == 4
 
 
 def test_resource_constraint_max_tokens(scheduler, model_runner):
@@ -935,13 +941,13 @@ def test_resource_constraint_max_tokens(scheduler, model_runner):
     ]
 
     for req in requests:
-        scheduler.add_request(req)
+        enqueue(scheduler, req)
 
     # 第一次调度：只能调度前 2 个（120 tokens）
     sched_output = scheduler.schedule()
-    assert sched_output.num_scheduled_requests == 2
+    assert len(sched_output.scheduled_requests) == 2
     assert sched_output.num_prefill_tokens == 120
-    assert scheduler.num_waiting_requests() == 1
+    assert len(scheduler.waiting) == 1
 
 
 # ============================================================================
@@ -957,37 +963,37 @@ def test_abort_request_during_generation(scheduler, model_runner):
     ]
 
     for req in requests:
-        scheduler.add_request(req)
+        enqueue(scheduler, req)
 
     # 第一步
     sched_output = scheduler.schedule()
-    running_sequences = {req_id: seq for req_id, (req, seq) in scheduler.running.items()}
-    model_output = model_runner.execute_model(sched_output, running_sequences)
+    running_sequences = dict(scheduler.running)
+    model_output = model_runner.execute(sched_output, running_sequences)
     scheduler.update_from_output(sched_output, model_output)
 
-    assert scheduler.num_running_requests() == 2
+    assert len(scheduler.running) == 2
 
     # 中止第一个请求
-    scheduler.abort_request(requests[0].request_id)
+    scheduler.abort(requests[0].request_id)
 
-    assert scheduler.num_running_requests() == 1
-    assert scheduler.num_finished_requests() == 1
+    assert len(scheduler.running) == 1
+    assert len(scheduler.finished) == 1
 
     # 继续生成第二个请求
     step = 0
     max_steps = 20
-    while scheduler.has_unfinished_requests() and step < max_steps:
+    while scheduler.has_unfinished and step < max_steps:
         step += 1
         sched_output = scheduler.schedule()
         if sched_output.is_empty:
             break
 
-        running_sequences = {req_id: seq for req_id, (req, seq) in scheduler.running.items()}
-        model_output = model_runner.execute_model(sched_output, running_sequences)
+        running_sequences = dict(scheduler.running)
+        model_output = model_runner.execute(sched_output, running_sequences)
         scheduler.update_from_output(sched_output, model_output)
 
     # 验证
-    assert scheduler.num_finished_requests() == 2
+    assert len(scheduler.finished) == 2
 
     seq1 = scheduler.get_sequence(requests[0].request_id)
     assert seq1.finish_reason == "aborted"
@@ -1025,13 +1031,13 @@ def test_priority_scheduling_integration():
     req_mid.priority = 5
 
     # 按低->高->中的顺序添加
-    scheduler.add_request(req_low)
-    scheduler.add_request(req_high)
-    scheduler.add_request(req_mid)
+    enqueue(scheduler, req_low)
+    enqueue(scheduler, req_high)
+    enqueue(scheduler, req_mid)
 
     # 调度：应该先调度高优先级和中优先级（max_num_seqs=2）
     sched_output = scheduler.schedule()
-    assert sched_output.num_scheduled_requests == 2
+    assert len(sched_output.scheduled_requests) == 2
 
     scheduled_ids = [sr.request_id for sr in sched_output.scheduled_requests]
     assert req_high.request_id in scheduled_ids

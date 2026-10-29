@@ -173,28 +173,26 @@ class TestSchedulerOutput:
 
     def test_scheduled_request_creation(self):
         """测试 ScheduledRequest 创建"""
-        req = ScheduledRequest(request_id="req-1", num_tokens=10)
+        req = ScheduledRequest(request_id="req-1", num_new_tokens=10)
 
         assert req.request_id == "req-1"
-        assert req.num_tokens == 10
+        assert req.num_new_tokens == 10
 
     def test_scheduler_output_empty(self):
         """测试空的 SchedulerOutput"""
         output = SchedulerOutput(scheduled_requests=[])
 
         assert output.is_empty
-        assert output.num_scheduled_requests == 0
         assert output.num_prefill_tokens == 0
         assert output.num_decode_tokens == 0
-        assert output.num_total_tokens == 0
         assert len(output.ignored_requests) == 0
 
     def test_scheduler_output_with_requests(self):
         """测试包含请求的 SchedulerOutput"""
         requests = [
-            ScheduledRequest(request_id="req-1", num_tokens=50),
-            ScheduledRequest(request_id="req-2", num_tokens=1),
-            ScheduledRequest(request_id="req-3", num_tokens=1),
+            ScheduledRequest(request_id="req-1", num_new_tokens=50),
+            ScheduledRequest(request_id="req-2", num_new_tokens=1),
+            ScheduledRequest(request_id="req-3", num_new_tokens=1),
         ]
 
         output = SchedulerOutput(
@@ -204,15 +202,14 @@ class TestSchedulerOutput:
         )
 
         assert not output.is_empty
-        assert output.num_scheduled_requests == 3
+        assert len(output.scheduled_requests) == 3
         assert output.num_prefill_tokens == 50
         assert output.num_decode_tokens == 2
-        assert output.num_total_tokens == 52
 
     def test_scheduler_output_with_ignored(self):
         """测试带有被忽略请求的 SchedulerOutput"""
         requests = [
-            ScheduledRequest(request_id="req-1", num_tokens=1),
+            ScheduledRequest(request_id="req-1", num_new_tokens=1),
         ]
 
         output = SchedulerOutput(
@@ -221,7 +218,7 @@ class TestSchedulerOutput:
             ignored_requests=["req-2", "req-3"],
         )
 
-        assert output.num_scheduled_requests == 1
+        assert len(output.scheduled_requests) == 1
         assert len(output.ignored_requests) == 2
         assert "req-2" in output.ignored_requests
         assert "req-3" in output.ignored_requests
@@ -251,7 +248,7 @@ class TestModelRunnerOutput:
             logprobs={"req-1": -0.5, "req-2": -0.8},
         )
 
-        assert output.num_requests == 2
+        assert len(output.sampled_token_ids) == 2
         assert output.sampled_token_ids["req-1"] == 100
         assert output.sampled_token_ids["req-2"] == 200
         assert output.logprobs["req-1"] == -0.5
@@ -272,14 +269,14 @@ class TestModelRunnerOutput:
         output = ModelRunnerOutput(
             sampled_token_ids={"req-1": 100, "req-2": 200},
             logprobs={"req-1": -0.5, "req-2": -0.8},
-            kv_caches={"req-1": kv_cache_1, "req-2": kv_cache_2},
+            new_past_key_values={"req-1": kv_cache_1, "req-2": kv_cache_2},
         )
 
-        assert output.num_requests == 2
-        assert "req-1" in output.kv_caches
-        assert "req-2" in output.kv_caches
-        assert len(output.kv_caches["req-1"]) == 2
-        assert len(output.kv_caches["req-2"]) == 2
+        assert len(output.sampled_token_ids) == 2
+        assert "req-1" in output.new_past_key_values
+        assert "req-2" in output.new_past_key_values
+        assert len(output.new_past_key_values["req-1"]) == 2
+        assert len(output.new_past_key_values["req-2"]) == 2
 
     def test_model_runner_output_default_kv_cache(self):
         """测试默认 KV Cache 初始化"""
@@ -288,8 +285,8 @@ class TestModelRunnerOutput:
             logprobs={"req-1": -0.5},
         )
 
-        assert output.kv_caches is not None
-        assert output.kv_caches == {}
+        assert output.new_past_key_values is not None
+        assert output.new_past_key_values == {}
 
     def test_model_runner_output_empty(self):
         """测试空的 ModelRunnerOutput"""
@@ -298,7 +295,7 @@ class TestModelRunnerOutput:
             logprobs={},
         )
 
-        assert output.num_requests == 0
+        assert len(output.sampled_token_ids) == 0
         assert output.sampled_token_ids == {}
         assert output.logprobs == {}
 

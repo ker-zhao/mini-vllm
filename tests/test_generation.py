@@ -55,7 +55,9 @@ def test_generation_request_creation():
 def test_sequence_creation():
     """测试 Sequence 创建和基本操作"""
     prompt_ids = torch.tensor([1, 2, 3])
-    sequence = Sequence(request_id="test-id", prompt_token_ids=prompt_ids)
+    sequence = Sequence(
+        request=GenerationRequest(prompt="p", prompt_token_ids=prompt_ids, request_id="test-id")
+    )
 
     assert sequence.request_id == "test-id"
     assert torch.equal(sequence.prompt_token_ids, prompt_ids)
