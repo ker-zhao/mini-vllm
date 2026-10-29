@@ -1,4 +1,6 @@
-"""推理服务：把文本请求翻译成 Engine 的 token 请求，再把结果翻译回文本。
+"""第 8/8 步：InferenceService —— 文本 ↔ token 与流式增量
+
+前置阅读：async_engine.py
 
 本层负责三件事，且只负责这三件事：
 
@@ -7,6 +9,10 @@
 - **统计**：请求数、生成 token 数、耗时。
 
 调度、批次、KV cache 都在 Engine 之下；HTTP 协议映射在 `server/routes.py`。
+
+不变量：
+  1. 一次请求的 tokenize 只发生一次（`_make_request`），采样参数直接透传
+  2. 流式输出的增量解码与 stop 前缀扣留在 `streaming.py`，这里只管调度顺序
 """
 
 import logging

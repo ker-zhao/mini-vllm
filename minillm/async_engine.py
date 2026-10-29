@@ -1,14 +1,17 @@
-"""异步推理引擎
+"""第 7/8 步：AsyncEngine —— 线程边界与 TP 同步点
 
-提供线程安全的异步推理能力，通过后台工作线程统一处理所有请求。
+前置阅读：engine.py
 
-架构：
-    HTTP 线程 → 请求队列 → 后台工作线程 → Engine → 结果返回
+HTTP 线程只负责入队，后台**单线程**串行跑 `Engine.step()`：
 
-关键特性：
-- 线程安全：多个线程可以并发提交请求
-- 真正的 Continuous Batching：统一的生成循环处理所有请求
-- 支持流式和非流式生成
+    HTTP 线程 → 请求队列 → 后台工作线程 → Engine.step() → Future / Queue
+
+非流式请求用 `Future` 拿最终序列，流式请求用 `Queue` 逐 token 收。
+新请求可以在任意一步加入，这就是 Continuous Batching 的并发入口。
+
+不变量：
+  1. 模型前向**只**在 worker 线程里发生（张量并行下靠这一条保证 lockstep）
+  2. Scheduler 的所有变更都通过指令队列交给 worker，HTTP 线程永不直接碰
 
 张量并行下的控制流
 ------------------

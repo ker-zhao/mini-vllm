@@ -129,17 +129,17 @@ python -m minillm.server
 ### 请求处理流程
 
 ```
-用户请求 → FastAPI 路由 (server/) → InferenceService (service/)
-        → AsyncEngine (请求队列 + 后台工作线程) → Engine → ModelRunner → Model
-         ← SSE/JSON 响应 ← 统计追踪 ← 调度器 ← Continuous Batching ← PagedAttention
+用户请求 → FastAPI 路由 (server/routes.py) → InferenceService (service.py)
+        → AsyncEngine (请求队列 + 后台工作线程) → Engine.step() → ModelRunner → Model
+         ← SSE/JSON 响应 ← 统计追踪 ← Scheduler ← Continuous Batching ← PagedAttention
 ```
 
 ### 核心组件关系
 
 1. **server/** - HTTP 层，处理 FastAPI 路由（routes.py）、OpenAI 协议适配（schemas.py）、SSE 流式响应
-2. **service/** - 服务层，InferenceService 封装参数验证、统计信息、请求响应转换；ModelManager 负责模型加载与生命周期
+2. **service.py + streaming.py** - 服务层：InferenceService 负责 tokenize/decode、统计、引擎生命周期（模型加载在 `server/app.py` 里直接调 `load_model`）；streaming.py 负责增量 UTF-8 解码与 stop 前缀扣留
 3. **async_engine.py** - 异步引擎，请求队列 + 单一后台工作线程，实现线程安全的并发推理，支持流式/非流式
-4. **engine.py + model_runner.py** - 引擎层，Engine 协调 Scheduler 和 ModelRunner；ModelRunner 实现 Continuous Batching，负责批次管理和模型调用
+4. **engine.py + model_runner.py** - 引擎层，`Engine.step()` 是全系统唯一的生成原语（schedule → execute → update）；ModelRunner 负责批次组装、前向与采样
 5. **scheduler.py** - 调度器与调度策略（FCFS、Priority）、SchedulerConfig / SchedulerOutput
 6. **attention/** - PagedAttention 实现
    - `block_manager.py`、`block_table.py`：物理 KV 池与逻辑块映射
@@ -168,19 +168,21 @@ python -m minillm.server
 
 ### 模型注册机制
 
-模型注册表位于 `minillm/models/__init__.py`，使用 `register_model` 装饰器按 HuggingFace `config.json` 的 `architectures` 字段注册模型类和配置类：
+模型注册表是 `minillm/models/__init__.py` 里的显式字典，键为 HuggingFace
+`config.json` 的 `architectures[0]`：
 
 ```python
-@register_model("QWenLMHeadModel", QWenConfig)
-class QWenLMHeadModel(nn.Module):
-    ...
+MODELS: dict[str, tuple[type[BaseModel], type]] = {
+    "QWenLMHeadModel": (QWenLMHeadModel, ModelConfig),
+    "Qwen3_5ForConditionalGeneration": (Qwen3_5ForCausalLM, Qwen3_5Config),
+}
 ```
 
 添加新模型时：
 1. 在 `minillm/models/` 下创建模型目录
 2. 复用 `minillm/layers/` 中的通用层（RMSNorm、MLP、RotaryEmbedding 等）
-3. 用 `@register_model("架构名", 配置类)` 注册模型类
-4. 在 `minillm/models/__init__.py` 中导入新模型目录以触发注册
+3. 在 `MODELS` 里加一行（模型类 + 配置类）；不支持分页的模型设
+   `supports_paged_attention = False`
 
 ### 关键设计要点
 

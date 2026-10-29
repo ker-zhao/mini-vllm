@@ -1,9 +1,14 @@
-"""BlockTable：一个序列的逻辑块 → 物理块映射。
+"""第 2/8 步：BlockTable —— 逻辑块到物理块的映射
 
-PagedAttention 的 KV cache 不属于某个序列，而是被切成固定大小的物理块。
-序列只持有一张表，记着"我的第 i 个逻辑块在物理块的哪个位置"。
-块里装了多少 token 不记在这里——那是 `Sequence.num_computed_tokens` 的职责，
-两张表各记一份迟早会对不上。
+前置阅读：sequence.py
+
+一个序列的 KV cache 不属于它自己，而是散落在全局物理块池里。BlockTable 就是
+"我的第 i 个逻辑块落在物理块几号"这张纸。整个文件不到 50 行，是 PagedAttention
+最核心的那层间接。
+
+不变量：
+  1. `block_ids[i]` 是逻辑块 i 的物理块编号，顺序即逻辑顺序
+  2. 表只记映射，不记填充了多少 token（那是 Sequence.num_computed_tokens）
 """
 
 from dataclasses import dataclass, field

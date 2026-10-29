@@ -58,7 +58,7 @@
 
 - 权重格式：SafeTensors 与 PyTorch（`*.bin`）均可，分片权重（`model-*.safetensors`）自动处理。
 - 模型目录需包含 `config.json` 与权重文件；分片模型还需要 `model.safetensors.index.json`。
-- 模型通过 `minillm/models/__init__.py` 的 `register_model` 按 `architectures` 字段注册；
+- 模型在 `minillm/models/__init__.py` 的 `MODELS` 字典里按 `architectures` 字段登记；
   新增模型的步骤见 [`CLAUDE.md`](CLAUDE.md) 的「模型注册机制」。
 
 ## 🚀 快速开始
@@ -346,8 +346,8 @@ sequence = engine.generate(
 print(tokenizer.decode(sequence.generated_token_ids))
 ```
 
-- `engine.generate_batch([...])` 批量生成；`engine.generate_stream(request)` 逐 token
-  返回 `(token_id, logprob)`；
+- `engine.generate_batch([...])` 批量生成；流式请用 `InferenceService.generate_stream()`
+  （它负责增量解码与 stop 扣留，`Engine` 不涉及文本）；
 - 想用传统 KV cache（例如 CPU 上运行，或对照实验）：
   `SchedulerConfig(enable_paged_attention=False, ...)`；
 - 多线程/线上服务请使用 `AsyncEngine`（HTTP 层走的就是它），不要在多线程里直接调用 `Engine`。
@@ -364,43 +364,73 @@ print(tokenizer.decode(sequence.generated_token_ids))
 
 ## 🏗️ 架构与实现
 
-### 请求链路
+### 15 分钟走完一次请求
+
+跟着下面这条线读，每一步都只跨一个模块：
 
 ```
-用户请求
-   ↓
-FastAPI 路由 (server/routes.py)
-   ↓
-InferenceService (service/：参数校验、统计、SSE 封装)
-   ↓
-AsyncEngine (async_engine.py：请求队列 + 单后台工作线程)
-   ↓
-Engine (engine.py：Scheduler + ModelRunner)
-   ↓
-Scheduler (scheduler.py) → Continuous Batching → ModelRunner (model_runner.py)
-   ↓
-Model (models/ + layers/) → PagedAttention (attention/)
-   ↓
-响应（JSON / SSE 流式）
+POST /v1/completions
+  │
+  ├─ 1. server/routes.py        completions()
+  │     把 OpenAI 字段翻译成 service 参数；流式时返回 SSE 生成器
+  │
+  ├─ 2. service.py              InferenceService.generate()
+  │     tokenize（唯一的文本→token 入口）→ 构造 GenerationRequest
+  │
+  ├─ 3. async_engine.py         submit_request()
+  │     跨线程：请求放进队列，返回 Future；HTTP 线程就此让出
+  │
+  ├─ 4. async_engine.py         _background_loop()   ← 后台单线程
+  │     每轮先 _command_tick()（TP 同步点），再调 engine.step()
+  │
+  ├─ 5. engine.py               Engine.step()
+  │     schedule() → execute() → update()，一步推一个 token
+  │       ├─ scheduler.py       schedule()      本轮算谁、各算多少
+  │       ├─ model_runner.py    execute()       组装 batch → 前向 → 采样
+  │       └─ scheduler.py       update_from_output()  写回、判停、放 block
+  │
+  └─ 6. 成果沿原路返回：Sequence → token 文本 → JSON / SSE
 ```
+
+一次请求在系统里只有一个可变对象——`Sequence`（`sequence.py`）。它的
+`num_computed_tokens` 记录"已经写进 KV cache 多少个 token"，是全系统唯一的进度真相。
+
+### 按顺序读懂（8 步）
+
+每个核心文件头部都有同样的导读块（第 N/8 步、前置阅读、不变量）：
+
+| # | 文件 | 你要理解的那一件事 |
+|---|---|---|
+| 1 | `sequence.py` | 请求的两种形态：`GenerationRequest`（不可变意图）与 `Sequence`（可变状态） |
+| 2 | `attention/block_table.py` | 逻辑块 → 物理块的映射，PagedAttention 的全部间接就这一张纸 |
+| 3 | `attention/block_manager.py` | 物理 KV 池：allocate / free / 交出某一层的张量 |
+| 4 | `scheduler.py` | Continuous Batching：准入、prefill/decode 混合、完成即释放 |
+| 5 | `model_runner.py` | 一次前向如何组装 batch（分页与传统两条路径并排对照） |
+| 6 | `engine.py` | `step()` 把 4、5 串成一步；`generate()` 演示如何在其上搭同步 API |
+| 7 | `async_engine.py` | 线程边界，以及张量并行下唯一的同步点 |
+| 8 | `service.py` + `server/routes.py` | 文本、流式增量解码、OpenAI 协议 |
+
+配套阅读：`streaming.py`（UTF-8 跨 token 与 stop 前缀扣留）、
+`attention/paged_attention_triton.py`（Triton 内核，复杂度是本质的）、
+`distributed/`（张量并行，同样不可压缩）。
 
 ### 模块结构
 
 | 目录 | 职责 |
 |---|---|
-| `cli.py` | 参数解析与 `serve` 入口；TP 时负责 torchrun 自举 |
-| `server/` | FastAPI 路由、OpenAI 协议 schemas、SSE 响应 |
-| `service/` | `InferenceService`（校验/统计/流式）与 `ModelManager`（加载与生命周期） |
-| `async_engine.py` | 请求队列 + 单后台线程的统一生成循环（线程安全并发推理） |
-| `engine.py` | 组合 Scheduler 与 ModelRunner，提供 `generate` / `generate_batch` / `generate_stream` |
-| `model_runner.py` | 批次输入准备、前向、批量采样、KV 管理 |
+| `sequence.py` + `sampler.py` | `GenerationRequest` / `Sequence` / 采样策略 |
 | `scheduler.py` | waiting/running/finished 队列、FCFS/Priority、block 分配与释放 |
+| `model_runner.py` | 批次输入组装、前向、采样、KV 写入 |
+| `engine.py` | 唯一的生成原语 `step()`，以及同步便捷 API |
+| `async_engine.py` | 请求队列 + 单后台线程；TP 指令广播 |
+| `service.py` + `streaming.py` | 文本 ↔ token、流式增量解码、统计、生命周期 |
+| `server/` | FastAPI 路由、OpenAI 协议 schemas、SSE 响应 |
 | `attention/` | `BlockManager` / `BlockTable`、naive 参考实现与 Triton paged attention |
 | `distributed/` | 张量并行：切分层、集合通信、控制流 lockstep |
-| `layers/` + `triton_ops/` | RMSNorm / SwiGLU / RoPE / GDN 等层，及其 Triton 实现（可回退） |
-| `models/` | 模型实现（`qwen/`、`qwen3_5/`）与注册表 |
+| `layers/` + `triton_ops/` | RMSNorm / SwiGLU / RoPE / GDN 及其 Triton 实现（可回退） |
+| `models/` | 模型实现（`qwen/`、`qwen3_5/`）与 `MODELS` 注册表 |
 | `loader.py` | HuggingFace 权重加载（SafeTensors / PyTorch、分片、权重映射） |
-| `sequence.py` + `sampler.py` | `GenerationRequest` / `Sequence` / 采样策略 |
+| `launcher.py` + `cli.py` | `OPTIONS` 参数表，驱动 argparse 与 `.env.local` 两条入口 |
 | `tokenizer.py` / `utils.py` / `config.py` | Tokenizer 包装、日志与 dtype 工具、模型配置 |
 
 ### 关键设计
@@ -414,8 +444,8 @@ Model (models/ + layers/) → PagedAttention (attention/)
 - **精度**：`load_model(dtype=None)` 跟随 config 的 `torch_dtype`（Qwen1 / Qwen3.5 为
   fp16）；KV cache dtype 跟随模型实际 dtype；RoPE 的 `inv_freq` 与 cos/sin 表保持 fp32；
   采样前 logits 统一升到 fp32，避免 fp16 下 softmax 精度不足。
-- **模型能力降级**：模型可通过 `supports_paged_attention = False` 声明不支持分页
-  （Qwen3.5 的 GDN 层持有 recurrent state），`Engine` 会自动切回传统 KV cache。
+- **模型能力降级**：模型通过 `supports_paged_attention = False` 声明不支持分页
+  （Qwen3.5 的 GDN 层持有 recurrent state），`Engine` 构造时判定一次并切回传统 KV cache。
 
 ## 📈 性能基准
 

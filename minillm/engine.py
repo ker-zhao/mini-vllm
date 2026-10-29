@@ -1,13 +1,19 @@
-"""Engine：把 Scheduler 与 ModelRunner 串成"一步"推理。
+"""第 6/8 步：Engine —— 唯一的生成原语 Engine.step()
 
-整个系统的生成循环只有这一个原语——`Engine.step()`：
+前置阅读：scheduler.py、model_runner.py
+
+整个系统的自回归循环只有这一处：
 
     schedule()  → 决定本步算哪些序列
     execute()   → 前向 + 采样
     update()    → 写回 token、判断停止、释放 block
 
-同步 API（`generate` / `generate_batch`）只是反复调用 `step()` 的收集器；
-`AsyncEngine` 在后台线程里调用同一个 `step()`。两者不各自实现循环。
+`generate` / `generate_batch` 只是反复调用 `step()` 的收集器；AsyncEngine 在
+后台线程里调的也是同一个 `step()`。两者都不另写循环。
+
+不变量：
+  1. `step()` 非线程安全，同一时刻只能有一个驱动者
+  2. PagedAttention 的可用性在这里判定一次（配置 ∧ 模型能力），下游只看 block_manager 是否为 None
 """
 
 import dataclasses

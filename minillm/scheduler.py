@@ -1,16 +1,15 @@
-"""Scheduler：请求排队、准入判断与 continuous batching。
+"""第 4/8 步：Scheduler —— 连续批处理
 
-一个序列在系统里依次经过三个容器：
+前置阅读：sequence.py、attention/block_manager.py
 
-- `waiting`：已到达、尚未分配 KV cache 的序列；
-- `running`：本轮参与 forward 的序列；
-- `finished`：已完成/被中止的序列，供调用方取回结果。
+一个序列依次经过三个容器：waiting（已到达、还没算过）→ running（本轮参与
+forward）→ finished（已完成或中止，等调用方取走）。`schedule()` 每步决定
+"这一轮算谁、各算多少 token"，`update_from_output()` 把结果写回并释放块。
 
-`schedule()` 每步被调用一次，返回本轮要算哪些序列、各算多少 token；
-`update_from_output()` 把本步采样的 token 写回序列、判断停止条件并释放 block。
-
-Scheduler 只做调度决定，不创建序列、不决定 finish_reason（那是 `Sequence` 的
-纯函数）、不写 KV cache。
+不变量：
+  1. running 里的序列每步恰好推进 1 个 token（prefill 那一步除外）
+  2. 序列完成的**当步**就释放 block，同一轮 waiting 里的请求可以立刻用上
+  3. Scheduler 不创建 Sequence、不决定 finish_reason（那是 Sequence 的事）
 """
 
 from __future__ import annotations

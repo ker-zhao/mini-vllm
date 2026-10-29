@@ -3,6 +3,9 @@
 - 错误码由 `create_app` 里的全局 handler 统一处理（ValueError → 400）；
 - tokenize / decode / 统计都在 `InferenceService`；
 - 这里只负责：把请求字段翻译成 service 调用的参数、把结果拼成 OpenAI 形状。
+
+内部 finish_reason（eos / stop_token / max_tokens / length / aborted）在
+`OPENAI_FINISH_REASONS` 里映射成规范的 stop / length，是本文件唯一的知识点。
 """
 
 import time

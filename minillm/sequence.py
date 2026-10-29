@@ -1,10 +1,18 @@
-"""一个请求在系统里的两种形态：`GenerationRequest`（意图）与 `Sequence`（运行状态）。
+"""第 1/8 步：Sequence —— 一个请求在系统里的两种形态
+
+前置阅读：无（这是阅读路线的起点）
 
 - `GenerationRequest`：用户提交的**不可变**意图——prompt、采样参数、停止条件。
 - `Sequence`：引擎内部的**可变**运行状态——已生成 token、KV cache、block 表。
 
 这个二分是 vLLM 的核心模型：请求可以重放/重试，而序列只属于某一次调度。
 序列的一切（request_id、prompt、采样参数）都从 `request` 取，不再复制一份。
+
+不变量：
+  1. `Sequence.num_computed_tokens` 是"已写进 KV cache 的 token 数"的**唯一真相**，
+     其它地方（block 表、cache 长度）都从它推导，不另存一份
+  2. `finish_reason is not None` 等价于"这个序列已完成"，没有单独的状态枚举
+  3. 停止判定 `should_stop()` 是纯函数：只看请求参数与已生成 token
 """
 
 import time

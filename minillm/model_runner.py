@@ -1,14 +1,17 @@
-"""ModelRunner：把调度器给出的批次变成一次前向 + 一次采样。
+"""第 5/8 步：ModelRunner —— 一次前向怎么组装
 
-输入是 `SchedulerOutput`（本步要算哪些序列、各算多少 token）与 running 序列字典；
-输出是 `ModelRunnerOutput`（每个序列新采样的 token 与更新后的 KV cache）。
+前置阅读：scheduler.py
 
-两条执行路径对应两种 KV cache 组织方式：
+输入是调度结果（算谁、各算多少 token），输出是每个序列新采样的 token。
+两条执行路径对应两种 cache 组织方式，并排对照着读：
 
-- **PagedAttention**：所有序列共享一块分页的物理 KV 池，一个 batch 里可以同时
-  有 prefill 和 decode（Qwen1 走这条）；
-- **传统 KV cache**：每个序列自己持有一份连续 cache，只能逐个前向
-  （Qwen3.5 的 GDN 层带 recurrent state，无法分页，走这条）。
+- `_run_paged`：所有序列拼成一个扁平 batch，KV 从分页池里读写（Qwen1）
+- `_run_kv_cache`：每序列一份连续 cache，只能逐个前向（Qwen3.5 的 GDN 层）
+
+不变量：
+  1. paged 路径每个序列只取自己那段最后一个 token 的 logits 来采样
+  2. decode 时 `context_lens` 用 `Sequence.num_computed_tokens`，不是"已缓存 +1"
+  3. 张量并行下只有 driver 真正采样，其余 rank 等广播
 """
 
 import logging

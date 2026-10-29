@@ -1,4 +1,16 @@
-"""Block manager for managing physical KV cache blocks."""
+"""第 3/8 步：BlockManager —— 物理 KV 池
+
+前置阅读：attention/block_table.py
+
+所有序列共享同一块物理 KV cache，形状是 [num_layers, num_blocks, block_size,
+num_kv_heads, head_dim]。BlockManager 只做三件事：分配（allocate）、回收（free）、
+把某一层的物理张量交出去（get_physical_kv_cache / get_all_kv_cache）。
+
+不变量：
+  1. `free_blocks` 是**唯一**的空闲块来源，allocate/free 都必须经过它
+  2. 分配的块在释放前不会被再次分配（不做换出/换入）
+  3. 张量布局与 Triton kernel 的预期一致：block 维在外、slot 维在内
+"""
 
 import random
 from collections import deque
