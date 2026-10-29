@@ -7,6 +7,7 @@ from minillm.models.qwen3_5 import (
     Qwen3_5ForCausalLM,
     Qwen3_5Model,
 )
+from tests.helpers import generate_tokens
 
 
 def create_small_config():
@@ -138,26 +139,19 @@ def test_qwen3_5_for_causal_lm_forward():
 
 
 def test_qwen3_5_generation():
-    """测试 Qwen3_5ForCausalLM 生成"""
+    """通过 Engine 生成（不再依赖模型自带的 generate 循环）"""
     config = create_small_config()
     model = Qwen3_5ForCausalLM(config)
     model.eval()
 
-    batch_size = 1
     seq_len = 8
     max_new_tokens = 10
+    input_ids = torch.randint(0, config.vocab_size, (1, seq_len))
 
-    input_ids = torch.randint(0, config.vocab_size, (batch_size, seq_len))
+    generated = generate_tokens(model, input_ids, max_new_tokens=max_new_tokens)
 
-    generated_ids = model.generate(
-        input_ids,
-        max_new_tokens=max_new_tokens,
-        temperature=1.0,
-    )
-
-    assert generated_ids.shape == (batch_size, seq_len + max_new_tokens)
-    assert torch.all(generated_ids >= 0)
-    assert torch.all(generated_ids < config.vocab_size)
+    assert len(generated) == max_new_tokens
+    assert all(0 <= token_id < config.vocab_size for token_id in generated)
 
 
 def test_qwen3_5_tie_embeddings():

@@ -13,12 +13,13 @@
 
 import logging
 from dataclasses import dataclass, field
+from typing import cast
 
 import torch
 
 from minillm.distributed.comm import all_gather_last_dim, broadcast_tensor
 from minillm.distributed.switch import is_driver, use_tp
-from minillm.models.base_model import BaseModel, PastKeyValues
+from minillm.models.base_model import BaseModel, PastKeyValues, SupportsPagedForward
 from minillm.sampler import Sampler
 from minillm.scheduler import SchedulerOutput
 from minillm.sequence import Sequence
@@ -75,8 +76,10 @@ class ModelRunner:
         key_cache, value_cache = self.block_manager.get_all_kv_cache()
         past_key_values = [(key_cache[i], value_cache[i]) for i in range(key_cache.shape[0])]
 
+        # 走分页路径的模型（Qwen1）其 forward 额外接受四个分页张量
+        paged_forward = cast(SupportsPagedForward, self.model)
         with torch.no_grad():
-            logits = self.model(
+            logits, _ = paged_forward(
                 input_ids,
                 past_key_values=past_key_values,
                 block_tables=block_tables,
@@ -84,8 +87,6 @@ class ModelRunner:
                 cu_seqlens=cu_seqlens,
                 use_cache=False,
             )
-        if isinstance(logits, tuple):
-            logits = logits[0]
 
         # 每个序列只取最后一个 token 的 logits 来采样
         rows = []

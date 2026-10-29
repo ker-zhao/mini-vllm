@@ -51,21 +51,15 @@ class Qwen3_5DecoderLayer(nn.Module):
         position_embeddings: tuple[torch.Tensor, torch.Tensor] | None = None,
         attention_mask: torch.Tensor | None = None,
         past_key_value: tuple[torch.Tensor, torch.Tensor] | None = None,
-        block_tables: torch.Tensor | None = None,
-        context_lens: torch.Tensor | None = None,
-        cu_seqlens: torch.Tensor | None = None,
-    ) -> tuple[torch.Tensor, tuple[torch.Tensor, torch.Tensor] | None]:
+    ) -> tuple[torch.Tensor, tuple[torch.Tensor, torch.Tensor]]:
         """
         Args:
-            hidden_states: [batch, seq_len, hidden_size] 或 [num_tokens, hidden_size]
+            hidden_states: [batch, seq_len, hidden_size]
             position_embeddings: (cos, sin) for RoPE，仅 full_attention 使用
             attention_mask: attention mask
-            past_key_value: 上一层的缓存，格式根据注意力类型不同而不同
-                - full_attention: (key_cache, value_cache) 或 paged 物理缓存对
+            past_key_value: 上一层的缓存：
+                - full_attention: (key_cache, value_cache)
                 - linear_attention: (conv_state, recurrent_state)
-            block_tables: [batch_size, max_num_blocks] (paged attention)
-            context_lens: [batch_size] (paged attention)
-            cu_seqlens: [batch_size + 1] (paged attention)
 
         Returns:
             (hidden_states, new_past_key_value)
@@ -83,31 +77,12 @@ class Qwen3_5DecoderLayer(nn.Module):
                 past_key_value=past_key_value,
             )
         else:  # full_attention
-            # 检测是否使用 Paged Attention
-            if block_tables is not None:
-                # Paged Attention: past_key_value 是 (key_cache, value_cache) 物理缓存
-                if past_key_value is None:
-                    raise ValueError("Paged attention requires (key_cache, value_cache) cache")
-                key_cache, value_cache = past_key_value
-                hidden_states, new_kv_cache = self.self_attn(
-                    hidden_states,
-                    position_embeddings=position_embeddings,
-                    attention_mask=attention_mask,
-                    past_key_value=None,  # 不使用传统 KV cache
-                    block_tables=block_tables,
-                    context_lens=context_lens,
-                    cu_seqlens=cu_seqlens,
-                    key_cache=key_cache,
-                    value_cache=value_cache,
-                )
-            else:
-                # 传统方式
-                hidden_states, new_kv_cache = self.self_attn(
-                    hidden_states,
-                    position_embeddings=position_embeddings,
-                    attention_mask=attention_mask,
-                    past_key_value=past_key_value,
-                )
+            hidden_states, new_kv_cache = self.self_attn(
+                hidden_states,
+                position_embeddings=position_embeddings,
+                attention_mask=attention_mask,
+                past_key_value=past_key_value,
+            )
 
         # Residual connection
         hidden_states = residual + hidden_states

@@ -60,84 +60,52 @@ class Qwen3_5Model(nn.Module):
         attention_mask: torch.Tensor | None = None,
         past_key_values: PastKeyValues | None = None,
         use_cache: bool = True,
-        block_tables: torch.Tensor | None = None,
-        context_lens: torch.Tensor | None = None,
-        cu_seqlens: torch.Tensor | None = None,
         position_ids: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, PastKeyValues | None]:
         """
         Args:
-            input_ids: [batch, seq_len] 或 [num_tokens] (paged attention)
+            input_ids: [batch, seq_len]
             attention_mask: [batch, 1, seq_len, total_len] 注意力掩码
-            past_key_values: 每层的 KV cache 列表 (传统方式或 paged attention)，
-                use_cache 的默认值与 Qwen1 不同（这里默认 True，generate() 依赖它）
-            use_cache: 是否返回 KV cache
-            block_tables: [batch_size, max_num_blocks] (paged attention)
-            context_lens: [batch_size] (paged attention)
-            cu_seqlens: [batch_size + 1] (paged attention)
+            past_key_values: 每层的 (conv_state, recurrent_state) 或 (key, value)
+            use_cache: 是否返回更新后的 cache
             position_ids: [batch, seq_len] 位置索引（可选覆盖，默认从 cache 长度推导）
 
         Returns:
-            (hidden_states, new_past_key_values):
-                hidden_states: [batch, seq_len, hidden_size] 或 [num_tokens, hidden_size]
-                new_past_key_values: 更新后的 KV cache 列表
+            (hidden_states, new_past_key_values)
         """
-        # 检测输入形状
-        if input_ids.dim() == 1:
-            # Paged attention: [num_tokens]
-            num_tokens = input_ids.shape[0]
-            hidden_states = self.embed_tokens(input_ids)  # [num_tokens, hidden_size]
+        batch_size, seq_len = input_ids.shape
+        hidden_states = self.embed_tokens(input_ids)
 
-            # 生成位置编码
-            if position_ids is None:
-                position_ids = torch.arange(num_tokens, device=input_ids.device)
+        # 计算实际序列长度（含 past）：从第一个 full_attention 层的 key 推出来
+        past_length = 0
+        if past_key_values is not None and self.first_full_attention_idx is not None:
+            layer_cache = past_key_values[self.first_full_attention_idx]
+            if layer_cache is not None:
+                past_length = layer_cache[0].shape[2]
+        total_length = past_length + seq_len
 
-            position_embeddings = self.rotary_emb(hidden_states, position_ids)
-            attention_mask = None  # Paged attention 不使用 attention_mask
-        else:
-            # 传统方式: [batch, seq_len]
-            batch_size, seq_len = input_ids.shape
+        # RoPE 位置（仅 full_attention 层使用），decode 时从 past 偏移
+        if position_ids is None:
+            position_ids = torch.arange(
+                past_length, total_length, dtype=torch.long, device=input_ids.device
+            ).unsqueeze(0)
+            position_ids = position_ids.expand(batch_size, -1)
+        position_embeddings = self.rotary_emb(hidden_states, position_ids)
 
-            # Embedding
-            hidden_states = self.embed_tokens(input_ids)
-
-            # 计算实际的序列长度（包括 past），从第一个 full_attention 层的 cache 推导
-            past_length = 0
-            if past_key_values is not None and self.first_full_attention_idx is not None:
-                layer_cache = past_key_values[self.first_full_attention_idx]
-                if layer_cache is not None:
-                    past_length = layer_cache[0].shape[2]
-
-            total_length = past_length + seq_len
-
-            # 生成位置编码（用于 full attention 层），decode 时从 past 偏移
-            if position_ids is None:
-                position_ids = torch.arange(
-                    past_length, total_length, dtype=torch.long, device=input_ids.device
-                ).unsqueeze(0)
-                position_ids = position_ids.expand(batch_size, -1)
-
-            position_embeddings = self.rotary_emb(hidden_states, position_ids)
-
-            # 创建因果掩码（如果未提供），对 past 部分左侧放开注意力
-            if attention_mask is None and seq_len > 1:
-                attention_mask = make_causal_mask(seq_len, total_length, device=input_ids.device)
+        # 因果掩码：prefill 需要，decode（seq_len == 1）可以整段可见
+        if attention_mask is None and seq_len > 1:
+            attention_mask = make_causal_mask(seq_len, total_length, device=input_ids.device)
 
         # 通过所有层（use_cache 只控制是否收集 cache，层内始终计算新的 cache）
         new_past_key_values: PastKeyValues = []
         for layer_idx, decoder_layer in enumerate(self.layers):
-            # 获取该层的 KV cache
             layer_kv_cache = past_key_values[layer_idx] if past_key_values is not None else None
 
-            # 前向传播
             hidden_states, new_kv_cache = decoder_layer(
                 hidden_states,
                 position_embeddings=position_embeddings,
                 attention_mask=attention_mask,
                 past_key_value=layer_kv_cache,
-                block_tables=block_tables,
-                context_lens=context_lens,
-                cu_seqlens=cu_seqlens,
             )
 
             if use_cache:
@@ -147,10 +115,7 @@ class Qwen3_5Model(nn.Module):
                     )
                 new_past_key_values.append(new_kv_cache)
 
-        # 最终 LayerNorm
-        hidden_states = self.norm(hidden_states)
-
-        return hidden_states, new_past_key_values if use_cache else None
+        return self.norm(hidden_states), new_past_key_values if use_cache else None
 
 
 class Qwen3_5ForCausalLM(BaseModel):
@@ -254,36 +219,26 @@ class Qwen3_5ForCausalLM(BaseModel):
         attention_mask: torch.Tensor | None = None,
         past_key_values: PastKeyValues | None = None,
         use_cache: bool = True,
-        block_tables: torch.Tensor | None = None,
-        context_lens: torch.Tensor | None = None,
-        cu_seqlens: torch.Tensor | None = None,
         position_ids: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, PastKeyValues | None]:
         """
         Args:
-            input_ids: [batch, seq_len] 或 [num_tokens] (paged attention)
+            input_ids: [batch, seq_len]
             attention_mask: [batch, 1, seq_len, total_len] 注意力掩码
-            past_key_values: 每层的 KV cache 列表（use_cache 默认 True，与 Qwen1 不同）
+            past_key_values: 每层的 KV cache 列表
             use_cache: 是否返回 KV cache
-            block_tables: [batch_size, max_num_blocks] (paged attention)
-            context_lens: [batch_size] (paged attention)
-            cu_seqlens: [batch_size + 1] (paged attention)
             position_ids: [batch, seq_len] 位置索引（可选覆盖）
 
         Returns:
             (logits, new_past_key_values):
-                logits: [batch, seq_len, vocab_size] 或 [num_tokens, vocab_size]
-                new_past_key_values: 更新后的 KV cache 列表（如果 use_cache=False 则为 None）
+                logits: [batch, seq_len, vocab_size]
+                new_past_key_values: 更新后的 KV cache 列表（use_cache=False 时为 None）
         """
-        # 通过基础模型
         hidden_states, new_past_key_values = self.model(
             input_ids,
             attention_mask=attention_mask,
             past_key_values=past_key_values,
             use_cache=use_cache,
-            block_tables=block_tables,
-            context_lens=context_lens,
-            cu_seqlens=cu_seqlens,
             position_ids=position_ids,
         )
 
@@ -291,92 +246,3 @@ class Qwen3_5ForCausalLM(BaseModel):
         logits = self.lm_head(hidden_states)
 
         return logits, new_past_key_values
-
-    @torch.no_grad()
-    def generate(
-        self,
-        input_ids: torch.Tensor,
-        max_new_tokens: int = 50,
-        temperature: float = 1.0,
-        top_k: int | None = None,
-        eos_token_id: int | None = None,
-    ) -> torch.Tensor:
-        """
-        简单的贪婪生成
-
-        Args:
-            input_ids: [batch, seq_len] 输入 token IDs
-            max_new_tokens: 最大生成 token 数
-            temperature: 温度参数（0 表示贪婪采样）
-            top_k: Top-K 采样
-            eos_token_id: EOS token ID，遇到时停止生成
-
-        Returns:
-            generated_ids: [batch, seq_len + max_new_tokens]
-        """
-        generated_ids = input_ids
-        use_sampling = temperature > 0
-
-        # Prefill 阶段
-        logits, past_key_values = self(input_ids)
-        next_token_logits = logits[:, -1, :]
-
-        # 采样下一个 token
-        if use_sampling:
-            next_token_logits = next_token_logits / temperature
-
-            if top_k is not None:
-                top_k_logits, top_k_indices = torch.topk(next_token_logits, top_k)
-                next_token_logits = torch.full_like(next_token_logits, float("-inf"))
-                next_token_logits.scatter_(1, top_k_indices, top_k_logits)
-
-            probs = torch.softmax(next_token_logits, dim=-1)
-            next_token = torch.multinomial(probs, num_samples=1)
-        else:
-            # 贪婪采样
-            if top_k is not None:
-                top_k_logits, top_k_indices = torch.topk(next_token_logits, top_k)
-                next_token = top_k_indices[:, :1]
-            else:
-                next_token = next_token_logits.argmax(dim=-1, keepdim=True)
-
-        generated_ids = torch.cat([generated_ids, next_token], dim=1)
-
-        # 检查是否遇到 EOS token
-        if eos_token_id is not None and next_token.item() == eos_token_id:
-            return generated_ids
-
-        # Decode 阶段（逐个生成）
-        for _ in range(max_new_tokens - 1):
-            logits, past_key_values = self(
-                next_token,
-                past_key_values=past_key_values,
-            )
-
-            next_token_logits = logits[:, -1, :]
-
-            if use_sampling:
-                next_token_logits = next_token_logits / temperature
-
-                if top_k is not None:
-                    top_k_logits, top_k_indices = torch.topk(next_token_logits, top_k)
-                    next_token_logits = torch.full_like(next_token_logits, float("-inf"))
-                    next_token_logits.scatter_(1, top_k_indices, top_k_logits)
-
-                probs = torch.softmax(next_token_logits, dim=-1)
-                next_token = torch.multinomial(probs, num_samples=1)
-            else:
-                # 贪婪采样
-                if top_k is not None:
-                    top_k_logits, top_k_indices = torch.topk(next_token_logits, top_k)
-                    next_token = top_k_indices[:, :1]
-                else:
-                    next_token = next_token_logits.argmax(dim=-1, keepdim=True)
-
-            generated_ids = torch.cat([generated_ids, next_token], dim=1)
-
-            # 检查是否遇到 EOS token
-            if eos_token_id is not None and next_token.item() == eos_token_id:
-                break
-
-        return generated_ids

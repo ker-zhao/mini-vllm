@@ -7,6 +7,7 @@ Qwen3.5 权重加载测试
 import torch
 
 from minillm.config import Qwen3_5Config
+from tests.helpers import generate_tokens
 
 
 def test_model_path_exists(qwen35_model_path):
@@ -173,18 +174,14 @@ def test_generation_basic(qwen35_model):
     # 简单的输入
     input_ids = torch.tensor([[1, 2, 3, 4, 5]], device=device)
 
-    # 生成少量 token
-    with torch.no_grad():
-        output_ids = qwen35_model.generate(input_ids, max_new_tokens=5, temperature=0.0)
+    # 生成少量 token（走 Engine，与生产路径一致）
+    generated = generate_tokens(qwen35_model, input_ids, max_new_tokens=5)
 
-    # 检查输出
-    assert output_ids.shape[0] == 1, "Batch size should be 1"
-    assert output_ids.shape[1] == input_ids.shape[1] + 5, "Should generate 5 new tokens"
+    assert len(generated) == 5, "Should generate 5 new tokens"
 
     print("\n生成测试:")
     print(f"  输入长度: {input_ids.shape[1]}")
-    print(f"  输出长度: {output_ids.shape[1]}")
-    print(f"  生成的 tokens: {output_ids[0, input_ids.shape[1] :].tolist()}")
+    print(f"  生成的 tokens: {generated}")
 
 
 def test_batch_independence(qwen35_model):

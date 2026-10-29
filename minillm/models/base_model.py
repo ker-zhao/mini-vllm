@@ -1,5 +1,6 @@
 from abc import ABC, abstractmethod
 from collections.abc import Generator
+from typing import Protocol
 
 import torch
 import torch.nn as nn
@@ -39,11 +40,8 @@ class BaseModel(nn.Module, ABC):
         attention_mask: torch.Tensor | None = None,
         past_key_values: PastKeyValues | None = None,
         use_cache: bool = False,
-        block_tables: torch.Tensor | None = None,
-        context_lens: torch.Tensor | None = None,
-        cu_seqlens: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, PastKeyValues | None]:
-        """前向传播（子类必须实现）
+        """传统连续 KV cache 的前向传播（子类必须实现）。
 
         子类可以在这些参数之外追加自己的关键字参数（如 Qwen3.5 的 position_ids）。
 
@@ -51,3 +49,22 @@ class BaseModel(nn.Module, ABC):
             (logits, new_past_key_values)
         """
         raise NotImplementedError
+
+
+class SupportsPagedForward(Protocol):
+    """支持 PagedAttention 的模型所满足的调用签名。
+
+    `ModelRunner` 只在模型声明 `supports_paged_attention` 时才走这条路径，
+    此时它的 `forward` 额外接受分页所需的四个张量。
+    """
+
+    def __call__(
+        self,
+        input_ids: torch.Tensor,
+        *,
+        past_key_values: PastKeyValues | None = None,
+        block_tables: torch.Tensor,
+        context_lens: torch.Tensor,
+        cu_seqlens: torch.Tensor,
+        use_cache: bool = False,
+    ) -> tuple[torch.Tensor, PastKeyValues | None]: ...

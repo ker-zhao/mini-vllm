@@ -5,8 +5,9 @@ Qwen3.5 语义质量测试
 """
 
 import pytest
-import torch
 from transformers import AutoTokenizer
+
+from tests.helpers import generate_tokens
 
 
 @pytest.fixture(scope="module")
@@ -112,25 +113,15 @@ def generate_text(
         (生成的文本, token_ids)
     """
     input_ids = tokenizer(prompt, return_tensors="pt").input_ids
-    # 将 input_ids 移动到模型设备
-    # 使用 next(model.parameters()).device 获取模型设备
-    device = next(model.parameters()).device
-    input_ids = input_ids.to(device)
 
-    # 获取 EOS token ID
-    eos_token_id = tokenizer.eos_token_id
-
-    with torch.no_grad():
-        output_ids = model.generate(
-            input_ids,
-            max_new_tokens=max_new_tokens,
-            temperature=temperature,
-            # top_k=50,
-            eos_token_id=eos_token_id,
-        )
-
-    # 提取生成的部分（去除输入）
-    generated_ids = output_ids[0, input_ids.shape[1] :].tolist()
+    # 走 Engine（生产路径），而不是模型里另写的生成循环
+    generated_ids = generate_tokens(
+        model,
+        input_ids,
+        max_new_tokens=max_new_tokens,
+        temperature=temperature,
+        eos_token_id=tokenizer.eos_token_id,
+    )
     generated_text = tokenizer.decode(generated_ids, skip_special_tokens=True)
 
     return generated_text, generated_ids
