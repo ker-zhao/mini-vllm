@@ -78,7 +78,11 @@ def test_decode_appends_one_position(model):
 
 
 def test_incremental_decode_matches_full_forward(model):
-    """分步 decode 的 logits 与一次性前向一致（cache 被正确复用的判据）"""
+    """分步 decode 的 logits 与一次性前向一致（cache 被正确复用的判据）
+
+    容差按 logits 尺度归一：fp16 下两条路径的累加顺序不同，实测相对误差
+    ~1e-3；若 cache 被写错位置，误差会是量级 1 的整段偏离。
+    """
     config = model.config
     prefill_len = 6
 
@@ -91,8 +95,13 @@ def test_incremental_decode_matches_full_forward(model):
         full_ids = torch.cat([input_ids, next_token], dim=1)
         logits_full, _ = model(full_ids)
 
-    diff = (logits_decode[:, -1, :] - logits_full[:, -1, :]).abs().max().item()
-    assert diff < 2e-2, f"decode 与整段前向的 logits 差异过大: {diff}"
+    decode_last = logits_decode[:, -1, :]
+    full_last = logits_full[:, -1, :]
+    scale = max(full_last.abs().max().item(), 1.0)
+    rel_diff = (decode_last - full_last).abs().max().item() / scale
+
+    assert rel_diff < 5e-3, f"decode 与整段前向的相对差异过大: {rel_diff:.2e}"
+    assert decode_last.argmax().item() == full_last.argmax().item()
 
 
 def test_cache_has_no_nan(model):

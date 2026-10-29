@@ -38,16 +38,8 @@ client = openai.OpenAI(
 #     print(chunk.choices[0].text, end="")
 # print("\n" + "#" * 60)
 
-# # Completion
-response = client.completions.create(
-    model="qwen-1.8b", prompt="中国的首都是", max_tokens=150, temperature=0.0
-)
-
-print(response.choices[0].text)
-print("#" * 60)
 
 # Completion steam
-
 stream = client.completions.create(
     model="qwen-1.8b",
     prompt="中国的首都是",
@@ -60,3 +52,12 @@ for chunk in stream:
     if chunk.choices[0].text:
         print(chunk.choices[0].text, end="")
 print("\n" + "#" * 60)
+
+
+# Completion
+response = client.completions.create(
+    model="qwen-1.8b", prompt="中国的首都是", max_tokens=150, temperature=0.0
+)
+
+print(response.choices[0].text)
+print("#" * 60)
