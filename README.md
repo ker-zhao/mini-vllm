@@ -449,30 +449,16 @@ POST /v1/completions
 
 ## 📈 性能基准
 
-仓库提供两个可复现的基准脚本；下面的实测数据全部来自这些脚本（附硬件与参数），不做无来源的宣称：
+在 RTX 4060 Ti 16 GB 上，以 **Qwen-1.8B（fp16）** 对比 miniLLM 与支持 Qwen 一代架构的 **vLLM 0.23.0**。两侧读取同一份固定种子的离线负载：16 条请求，每条输入及最大输出长度分别从 128–512 token 抽样，贪心采样、忽略 EOS，每侧预热后运行三轮。每轮实际生成 **4,804 个输出 token**；下表吞吐率为三轮的中位数，计时仅覆盖批量生成，不含加载与预热。
 
-| 脚本 | 测什么 | 依赖 |
-|---|---|---|
-| `python examples/benchmark_continuous_batching.py` | 端到端吞吐/延迟：Continuous Batching 对比逐请求串行 | 真实模型 + GPU |
-| `python benchmarks/benchmark_paged_attention.py` | attention 内核微基准：Triton 对比 naive 参考实现 | CUDA（不需要模型权重） |
+| 推理引擎 | 三轮生成耗时（秒） | 输出吞吐中位数（token/s） | 含加载与预热的命令耗时 |
+|:--|:--|--:|--:|
+| miniLLM 0.1.0 | 23.60 / 19.13 / 19.04 | **251.13** | 77.33 秒 |
+| vLLM 0.23.0 | 10.81 / 10.84 / 10.87 | **443.10** | 58.39 秒 |
 
-建议关注的指标：输出吞吐（tokens/s）、首 token 延迟（TTFT）、平均逐 token 延迟。
-对比不同配置时固定模型、prompt 集与 `max_tokens`，并至少重复 3 次取中位数。
+本机这次实验中，vLLM 的输出吞吐约为 miniLLM 的 **1.76 倍**；两条命令串行运行的墙钟耗时合计约 **2 分 16 秒**。这是一组单机实测，不代表其他模型或硬件的表现，也不保证每次运行都低于 3 分钟。测试脚本为 [`benchmarks/compare_offline.py`](benchmarks/compare_offline.py)；环境、参数、逐轮数据、复现命令及限制见 [Qwen-1.8B 基准说明](docs/benchmark-qwen1.md)。
 
-**本机实测（内核级微基准，仅供参考量级）**：RTX 4060 Ti 16 GB、fp16、
-`benchmarks/benchmark_paged_attention.py`，naive 参考实现对比 Triton 内核，
-decode 100 次 / prefill 50 次迭代取平均：
-
-| 场景 | Naive | Triton | 提速 |
-|---|---|---|---|
-| Decode（batch=4, seq=128） | 2.4 ms | 0.12 ms | ~20× |
-| Decode（batch=16, seq=128） | 7.3 ms | 0.12 ms | ~63× |
-| Decode（batch=4, seq=512） | 4.2 ms | 0.12 ms | ~36× |
-| Prefill（batch=1, seq=128） | 5.1 ms | 0.11 ms | ~49× |
-| Prefill（batch=4, seq=512） | 80.8 ms | 1.35 ms | ~60× |
-
-以上为单机单次运行结果，仅反映内核层面的量级差异；端到端吞吐/延迟请用
-`examples/benchmark_continuous_batching.py` 在自己的硬件上测量。
+旧版 `examples/benchmark_continuous_batching.py` 与 `benchmarks/benchmark_paged_attention.py` 仍保留供其他场景及内核测试使用，不作为上述结果的数据来源。
 
 ## 🛠️ 开发
 
