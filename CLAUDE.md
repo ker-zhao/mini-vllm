@@ -258,3 +258,17 @@ MODELS: dict[str, tuple[type[BaseModel], type]] = {
 - 张量并行下 KV cache 的 `num_kv_heads`、设备（`cuda:N`）都必须按 rank 配置
 - 慢速模型测试会加载数 GB 的权重，不要并行运行慢速测试
 - 禁止提交模型权重、API key、`.env.local` 或机器特定路径
+
+## Agent skills
+
+### Issue tracker
+
+Issues are tracked in GitHub Issues via `gh`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Use the default triage labels: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Use the single-context layout. See `docs/agents/domain.md`.
