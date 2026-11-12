@@ -1,7 +1,7 @@
 [project]
 name = "mini-vllm"
 version = "0.1.0"
-description = "Mini LLM Inference Engine - Model Loader for HuggingFace format models"
+description = "Mini-VLLM: a lightweight LLM inference engine built from scratch"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.12"

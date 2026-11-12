@@ -51,8 +51,8 @@ def create_app(
         device = tp_ctx.device  # 具体到 cuda:N，否则 KV cache 会落到 device 0
 
     app = FastAPI(
-        title="mini-vllm Inference Server",
-        description="OpenAI-compatible inference server for mini-vllm",
+        title="Mini-VLLM Inference Server",
+        description="OpenAI-compatible inference server for Mini-VLLM",
         version="0.1.0",
         lifespan=lifespan,
     )

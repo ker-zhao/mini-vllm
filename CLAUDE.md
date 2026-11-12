@@ -8,7 +8,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目概览
 
-mini-vllm 是一个轻量级 LLM 推理引擎，实现了 Continuous Batching 和 PagedAttention 技术，提供 OpenAI 兼容的 API 接口。核心目标是在单 GPU 环境下实现高效的 LLM 推理服务。
+Mini-VLLM 是一个轻量级 LLM 推理引擎，实现了 Continuous Batching 和 PagedAttention 技术，提供 OpenAI 兼容的 API 接口。核心目标是在单 GPU 环境下实现高效的 LLM 推理服务。
 
 ## 开发命令
 
@@ -111,7 +111,7 @@ python -m minivllm.server
 
 1. 复制环境配置文件：`cp .env.example .env.local`
 2. 修改 `.env.local` 中的模型路径等参数
-3. 在 VS Code 中按 F5 选择 "调试 mini-vllm 服务器"（配置位于 `.vscode/launch.json`，通过 `.env.local` 管理环境变量，支持断点调试和变量监视）
+3. 在 VS Code 中按 F5 选择 "调试 Mini-VLLM 服务器"（配置位于 `.vscode/launch.json`，通过 `.env.local` 管理环境变量，支持断点调试和变量监视）
 
 注意 `.env.local` 由 IDE 的 `envFile` 注入，代码里不读 dotenv；终端里要自己
 `set -a; source .env.local; set +a`。

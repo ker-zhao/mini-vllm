@@ -71,7 +71,7 @@ class ModelCard(BaseModel):
     id: str = Field(..., description="模型 ID")
     object: str = Field(default="model", description="对象类型")
     created: int = Field(..., description="创建时间戳")
-    owned_by: str = Field(default="mini-vllm", description="拥有者")
+    owned_by: str = Field(default="Mini-VLLM", description="拥有者")
 
 
 class ModelList(BaseModel):

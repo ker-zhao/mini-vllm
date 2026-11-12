@@ -278,7 +278,7 @@ def run_server(config: ServeConfig, *, entry_module: str, entry_args: Sequence[s
         from minivllm.server.state import app_state
 
         logger.info("=" * 60)
-        logger.info("mini-vllm Inference Server")
+        logger.info("Mini-VLLM Inference Server")
         logger.info("=" * 60)
         logger.info(f"Model: {config.model_path}")
         logger.info(f"Device: {config.device}")

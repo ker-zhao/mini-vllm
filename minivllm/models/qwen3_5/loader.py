@@ -1,14 +1,14 @@
 """Qwen3.5 的权重名映射。
 
 HF 的 checkpoint 是多模态结构（`model.language_model.*`），这里把它翻译成
-mini-vllm 的参数名；不认识的名字返回 None，由加载器跳过（visual / mtp 等）。
+Mini-VLLM 的参数名；不认识的名字返回 None，由加载器跳过（visual / mtp 等）。
 真正的权重读写由 `DefaultModelLoader` + `Qwen3_5ForCausalLM.load_weights` 完成。
 """
 
 
 def create_weight_mapping() -> dict[str, str]:
     """
-    创建 HuggingFace 到 mini-vllm 的权重名称映射
+    创建 HuggingFace 到 Mini-VLLM 的权重名称映射
 
     Returns:
         映射字典 {hf_key: minivllm_key}

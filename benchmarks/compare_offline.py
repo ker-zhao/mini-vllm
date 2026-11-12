@@ -1,4 +1,4 @@
-"""可复现的 mini-vllm / vLLM 离线批量吞吐基准；两个引擎分别在各自环境运行。
+"""可复现的 Mini-VLLM / vLLM 离线批量吞吐基准；两个引擎分别在各自环境运行。
 
 先生成一次共享负载 JSON，再分别用两个 Python 环境运行 --engine minivllm / vllm。
 模型加载、预热及 JSON 读取均不计时；计时包括批量调度、模型前向和采样。
@@ -112,11 +112,11 @@ def run_minivllm(
         ]
         sequences = engine.generate_batch(inputs)
         if any(sequence.finish_reason != "max_tokens" for sequence in sequences):
-            raise RuntimeError("mini-vllm 的请求未按 max_tokens 结束")
+            raise RuntimeError("Mini-VLLM 的请求未按 max_tokens 结束")
         return [sequence.num_generated_tokens for sequence in sequences]
 
     generate([{"prompt_token_ids": requests[0]["prompt_token_ids"], "max_tokens": 1}])
-    engine_name = "mini-vllm"
+    engine_name = "Mini-VLLM"
     results = []
     for index in range(repeats):
         synchronize_cuda()
