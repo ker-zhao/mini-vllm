@@ -63,12 +63,12 @@ Check readiness with `curl http://localhost:8000/health`. Interactive API docs: 
 
 ## Supported Models
 
-| Model | `config.json` architecture | PagedAttention |
-|---|---|---|
-| Qwen1 (tested: Qwen-1.8B) | `QWenLMHeadModel` | Triton kernels |
-| Qwen3.5 | `Qwen3_5ForConditionalGeneration` | Standard KV cache (GDN layers keep recurrent state) |
+| Model | `config.json` architecture | PagedAttention | Tensor Parallelism |
+|---|---|---|---|
+| Qwen1 (tested: Qwen-1.8B) | `QWenLMHeadModel` | Yes (Triton kernels) | Yes |
+| Qwen3.5 | `Qwen3_5ForConditionalGeneration` | No (standard KV cache; GDN layers keep recurrent state) | No |
 
-New architectures are registered in `minivllm/models/__init__.py`.
+Qwen3.5 currently supports fewer features: single-GPU inference with a standard KV cache only. New architectures are registered in `minivllm/models/__init__.py`.
 
 ## Benchmark
 
