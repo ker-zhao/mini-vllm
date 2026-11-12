@@ -3,9 +3,9 @@
 import pytest
 import torch
 
-from minillm.engine import Engine
-from minillm.scheduler import SchedulerConfig
-from minillm.sequence import GenerationRequest
+from minivllm.engine import Engine
+from minivllm.scheduler import SchedulerConfig
+from minivllm.sequence import GenerationRequest
 from tests.test_model_runner import MockModel
 
 

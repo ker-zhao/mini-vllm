@@ -1,8 +1,8 @@
 import pytest
 import torch
 
-from minillm.config import Qwen3_5Config
-from minillm.models.qwen3_5 import (
+from minivllm.config import Qwen3_5Config
+from minivllm.models.qwen3_5 import (
     Qwen3_5DecoderLayer,
     Qwen3_5ForCausalLM,
     Qwen3_5Model,
@@ -64,7 +64,7 @@ def test_decoder_layer_forward():
     layer_full = Qwen3_5DecoderLayer(config, layer_idx=3)
 
     # 生成位置编码
-    from minillm.layers.rotary_embedding import Qwen3_5TextRotaryEmbedding
+    from minivllm.layers.rotary_embedding import Qwen3_5TextRotaryEmbedding
 
     rope = Qwen3_5TextRotaryEmbedding(dim=config.head_dim, partial_rotary_factor=0.25)
     position_ids = torch.arange(seq_len).unsqueeze(0).expand(batch_size, -1)
@@ -206,7 +206,7 @@ def test_qwen3_5_batch_independence():
 
 def test_supports_paged_attention_declaration():
     """测试 PagedAttention 能力声明"""
-    from minillm.models.base_model import BaseModel
+    from minivllm.models.base_model import BaseModel
 
     assert issubclass(Qwen3_5ForCausalLM, BaseModel)
     # GDN 线性注意力层持有 recurrent state，无法分页

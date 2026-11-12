@@ -1,7 +1,7 @@
 """
 简单的客户端示例
 
-展示如何使用 miniLLM 的 OpenAI 兼容接口（仅 /v1/completions）：
+展示如何使用 mini-vllm 的 OpenAI 兼容接口（仅 /v1/completions）：
 
     python examples/simple_client.py         # 批量补全
     python examples/simple_client.py chat    # 交互式多轮补全（手动拼接历史）

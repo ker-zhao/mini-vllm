@@ -15,9 +15,9 @@ from queue import Queue
 
 import torch
 
-from minillm.async_engine import AsyncEngine, PendingRequest, StreamEnd
-from minillm.sequence import GenerationRequest, Sequence
-from minillm.service import InferenceService
+from minivllm.async_engine import AsyncEngine, PendingRequest, StreamEnd
+from minivllm.sequence import GenerationRequest, Sequence
+from minivllm.service import InferenceService
 
 # 模拟 Qwen byte-level tokenizer 的词表：普通 token 是 bytes，特殊 token 是 str
 _VOCAB = {

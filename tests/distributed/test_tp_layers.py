@@ -7,7 +7,7 @@
 import pytest
 import torch
 
-from minillm.distributed.tp_layers import (
+from minivllm.distributed.tp_layers import (
     ColumnParallelLinear,
     ParallelLMHead,
     QKVParallelLinear,

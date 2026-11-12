@@ -1,4 +1,4 @@
-# miniLLM
+# mini-vllm
 
 > 一个从零实现的教学型 LLM 推理引擎：把 vLLM 的核心机制（Continuous Batching、
 > PagedAttention、Triton 内核、张量并行）用 PyTorch + Triton 实现一遍，并对外提供
@@ -58,7 +58,7 @@
 
 - 权重格式：SafeTensors 与 PyTorch（`*.bin`）均可，分片权重（`model-*.safetensors`）自动处理。
 - 模型目录需包含 `config.json` 与权重文件；分片模型还需要 `model.safetensors.index.json`。
-- 模型在 `minillm/models/__init__.py` 的 `MODELS` 字典里按 `architectures` 字段登记；
+- 模型在 `minivllm/models/__init__.py` 的 `MODELS` 字典里按 `architectures` 字段登记；
   新增模型的步骤见 [`CLAUDE.md`](CLAUDE.md) 的「模型注册机制」。
 
 ## 🚀 快速开始
@@ -75,8 +75,8 @@
 ### 安装
 
 ```bash
-git clone https://github.com/ker-zhao/miniLLM.git
-cd miniLLM
+git clone https://github.com/ker-zhao/mini-vllm.git
+cd mini-vllm
 
 uv venv                    # 创建 .venv（已有虚拟环境可跳过）
 source .venv/bin/activate
@@ -91,7 +91,7 @@ uv pip install -e ".[dev,test,server]"   # 最小可用安装：uv pip install -
 
 ```bash
 # 方式一：命令行参数
-minillm serve \
+mini-vllm serve \
     --model /path/to/qwen-1.8B \
     --host 0.0.0.0 \
     --port 8000 \
@@ -101,12 +101,12 @@ minillm serve \
 
 ```bash
 # 方式二：环境变量（等价入口，适合 IDE 断点调试）
-cp .env.example .env.local          # 至少填写 MINILLM_MODEL_PATH
+cp .env.example .env.local          # 至少填写 MINIVLLM_MODEL_PATH
 set -a; source .env.local; set +a   # 终端里手动注入；IDE 由 launch.json 的 envFile 注入
-python -m minillm.server
+python -m minivllm.server
 ```
 
-两条入口最终都走 `minillm/launcher.py` 的同一套启动逻辑：建模型、建应用、注册停机收尾；
+两条入口最终都走 `minivllm/launcher.py` 的同一套启动逻辑：建模型、建应用、注册停机收尾；
 张量并行时会自动以 `torchrun` 自举（CLI 入口转发原始参数，env 入口继承环境变量）。
 
 ### 第一个请求
@@ -131,24 +131,24 @@ CLI 参数与环境变量一一对应，完整清单见 [`.env.example`](.env.ex
 
 | CLI 参数 | 环境变量 | 默认值 | 说明 |
 |---|---|---|---|
-| `--model` | `MINILLM_MODEL_PATH` | 必需 | 模型目录（本地路径） |
-| `--host` | `MINILLM_HOST` | `0.0.0.0` | 监听地址 |
-| `--port` | `MINILLM_PORT` | `8000` | 监听端口 |
-| `--device` | `MINILLM_DEVICE` | `cuda` | `cuda` / `cuda:N` / `cpu` |
-| `--max-concurrent` | `MINILLM_MAX_CONCURRENT` | `8` | 最大并发序列数（批内上限） |
-| `--max-model-len` | `MINILLM_MAX_MODEL_LEN` | `2048` | 单请求最大上下文长度 |
-| `--max-batch-tokens` | `MINILLM_MAX_BATCH_TOKENS` | `2048` | 单批次 token 预算（prefill + decode） |
-| `--scheduling-policy` | `MINILLM_SCHEDULING_POLICY` | `fcfs` | `fcfs` / `priority` |
-| `--tp-size`（别名 `--tensor-parallel-size`） | `MINILLM_TP_SIZE` | `1` | 张量并行度，>1 时自动 torchrun 自举 |
-| `--tp-backend` | `MINILLM_TP_BACKEND` | `auto` | `auto` / `nccl` / `gloo` |
-| `--disable-cors` | `MINILLM_DISABLE_CORS` | 关闭 | 关闭 CORS |
+| `--model` | `MINIVLLM_MODEL_PATH` | 必需 | 模型目录（本地路径） |
+| `--host` | `MINIVLLM_HOST` | `0.0.0.0` | 监听地址 |
+| `--port` | `MINIVLLM_PORT` | `8000` | 监听端口 |
+| `--device` | `MINIVLLM_DEVICE` | `cuda` | `cuda` / `cuda:N` / `cpu` |
+| `--max-concurrent` | `MINIVLLM_MAX_CONCURRENT` | `8` | 最大并发序列数（批内上限） |
+| `--max-model-len` | `MINIVLLM_MAX_MODEL_LEN` | `2048` | 单请求最大上下文长度 |
+| `--max-batch-tokens` | `MINIVLLM_MAX_BATCH_TOKENS` | `2048` | 单批次 token 预算（prefill + decode） |
+| `--scheduling-policy` | `MINIVLLM_SCHEDULING_POLICY` | `fcfs` | `fcfs` / `priority` |
+| `--tp-size`（别名 `--tensor-parallel-size`） | `MINIVLLM_TP_SIZE` | `1` | 张量并行度，>1 时自动 torchrun 自举 |
+| `--tp-backend` | `MINIVLLM_TP_BACKEND` | `auto` | `auto` / `nccl` / `gloo` |
+| `--disable-cors` | `MINIVLLM_DISABLE_CORS` | 关闭 | 关闭 CORS |
 | `--reload` | — | 关闭 | 开发热重载（与 `--tp-size > 1` 不兼容） |
 | `-v` / `--verbose` | — | 关闭 | 详细日志 |
-| — | `MINILLM_TP_TIMEOUT_S` | `180` | 集合通信看门狗超时（秒） |
-| — | `MINILLM_USE_TRITON_OPS` | 启用 | 置 `0` 回退 torch 算子实现 |
+| — | `MINIVLLM_TP_TIMEOUT_S` | `180` | 集合通信看门狗超时（秒） |
+| — | `MINIVLLM_USE_TRITON_OPS` | 启用 | 置 `0` 回退 torch 算子实现 |
 
 > ⚠️ `-v` / `--verbose` 是**顶层参数**，必须写在子命令之前：
-> `minillm -v serve --model ...` 正确；`minillm serve --model ... --verbose` 会报
+> `mini-vllm -v serve --model ...` 正确；`mini-vllm serve --model ... --verbose` 会报
 > `unrecognized arguments: --verbose`。
 
 ## 🔌 API 使用
@@ -270,12 +270,12 @@ curl -X POST http://localhost:8000/stats/reset   # 清零 service 统计
 
 ```bash
 # 2 卡张量并行（CLI 会自动以 torchrun 自举）
-minillm serve --model /path/to/qwen-1.8B --tp-size 2
+mini-vllm serve --model /path/to/qwen-1.8B --tp-size 2
 
-# env 入口同样支持：.env.local 里写 MINILLM_TP_SIZE=2 后 python -m minillm.server
+# env 入口同样支持：.env.local 里写 MINIVLLM_TP_SIZE=2 后 python -m minivllm.server
 
 # 也可以自己用 torchrun 拉起
-torchrun --nproc_per_node=2 -m minillm.cli serve --model /path/to/model --tp-size 2
+torchrun --nproc_per_node=2 -m minivllm.cli serve --model /path/to/model --tp-size 2
 ```
 
 - **切分方式**（Megatron 风格）：Q/K/V 按 head 切；`c_proj` / `down_proj` 行并行 +
@@ -290,7 +290,7 @@ torchrun --nproc_per_node=2 -m minillm.cli serve --model /path/to/model --tp-siz
 - **单卡模拟**：NCCL 拒绝两个 rank 共用一张卡，验证控制流需显式指定设备并使用 gloo：
 
   ```bash
-  minillm serve --model /path/to/model --tp-size 2 --device cuda:0 --tp-backend gloo
+  mini-vllm serve --model /path/to/model --tp-size 2 --device cuda:0 --tp-backend gloo
   ```
 
   这能验证控制流与数值正确性，但**不代表 NCCL 路径已在真实多卡上验证过**。
@@ -307,7 +307,7 @@ torchrun --nproc_per_node=2 -m minillm.cli serve --model /path/to/model --tp-siz
 
 ### Triton 算子开关
 
-- `MINILLM_USE_TRITON_OPS`：留空 / `1` / `true` 启用（默认），`0` / `false` 关闭；
+- `MINIVLLM_USE_TRITON_OPS`：留空 / `1` / `true` 启用（默认），`0` / `false` 关闭；
 - 关闭或运行在 CPU 上时，`layers/` 自动回退到 torch 参考实现；
 - 两条路径应保持数值等价，`tests/test_triton_ops_integration.py` 会逐 token 校验；
 - 排查数值问题时可用 `triton_ops.switch.set_triton_ops(False)` 一键回退定位。
@@ -318,7 +318,7 @@ torchrun --nproc_per_node=2 -m minillm.cli serve --model /path/to/model --tp-siz
 
 ```python
 import torch
-from minillm import Engine, GenerationRequest, SchedulerConfig, TokenizerWrapper, load_model
+from minivllm import Engine, GenerationRequest, SchedulerConfig, TokenizerWrapper, load_model
 
 model_path = "/path/to/qwen-1.8B"
 model = load_model(model_path, device="cuda")
@@ -449,14 +449,14 @@ POST /v1/completions
 
 ## 📈 性能基准
 
-在 RTX 4060 Ti 16 GB 上，以 **Qwen-1.8B（fp16）** 对比 miniLLM 与支持 Qwen 一代架构的 **vLLM 0.23.0**。两侧读取同一份固定种子的离线负载：16 条请求，每条输入及最大输出长度分别从 128–512 token 抽样，贪心采样、忽略 EOS，每侧预热后运行三轮。每轮实际生成 **4,804 个输出 token**；下表吞吐率为三轮的中位数，计时仅覆盖批量生成，不含加载与预热。
+在 RTX 4060 Ti 16 GB 上，以 **Qwen-1.8B（fp16）** 对比 mini-vllm 与支持 Qwen 一代架构的 **vLLM 0.23.0**。两侧读取同一份固定种子的离线负载：16 条请求，每条输入及最大输出长度分别从 128–512 token 抽样，贪心采样、忽略 EOS，每侧预热后运行三轮。每轮实际生成 **4,804 个输出 token**；下表吞吐率为三轮的中位数，计时仅覆盖批量生成，不含加载与预热。
 
 | 推理引擎 | 三轮生成耗时（秒） | 输出吞吐中位数（token/s） | 含加载与预热的命令耗时 |
 |:--|:--|--:|--:|
-| miniLLM 0.1.0 | 23.60 / 19.13 / 19.04 | **251.13** | 77.33 秒 |
+| mini-vllm 0.1.0 | 23.60 / 19.13 / 19.04 | **251.13** | 77.33 秒 |
 | vLLM 0.23.0 | 10.81 / 10.84 / 10.87 | **443.10** | 58.39 秒 |
 
-本机这次实验中，vLLM 的输出吞吐约为 miniLLM 的 **1.76 倍**；两条命令串行运行的墙钟耗时合计约 **2 分 16 秒**。这是一组单机实测，不代表其他模型或硬件的表现，也不保证每次运行都低于 3 分钟。测试脚本为 [`benchmarks/compare_offline.py`](benchmarks/compare_offline.py)；环境、参数、逐轮数据、复现命令及限制见 [Qwen-1.8B 基准说明](docs/benchmark-qwen1.md)。
+本机这次实验中，vLLM 的输出吞吐约为 mini-vllm 的 **1.76 倍**；两条命令串行运行的墙钟耗时合计约 **2 分 16 秒**。这是一组单机实测，不代表其他模型或硬件的表现，也不保证每次运行都低于 3 分钟。测试脚本为 [`benchmarks/compare_offline.py`](benchmarks/compare_offline.py)；环境、参数、逐轮数据、复现命令及限制见 [Qwen-1.8B 基准说明](docs/benchmark-qwen1.md)。
 
 旧版 `examples/benchmark_continuous_batching.py` 与 `benchmarks/benchmark_paged_attention.py` 仍保留供其他场景及内核测试使用，不作为上述结果的数据来源。
 
@@ -469,7 +469,7 @@ pytest -m "not slow"                  # 快速测试（不加载真实模型）
 pytest tests/                         # 全量测试（需要数 GB 内存/显存）
 pytest tests/test_scheduler.py -q     # 指定文件
 pytest tests/attention/               # PagedAttention / Triton 相关
-pytest --cov=minillm                  # 覆盖率
+pytest --cov=minivllm                  # 覆盖率
 ```
 
 测试标记：`slow`（加载真实模型）、`integration`、`semantic`、`comparison`。
@@ -495,16 +495,16 @@ pre-commit run --all-files     # 提交前必跑
 ### Docker
 
 ```bash
-docker build -t minillm:latest .
+docker build -t mini-vllm:latest .
 
 # CPU（仅用于功能验证；PagedAttention 需要 CUDA）
-docker run -d --name minillm -p 8000:8000 \
-  -v /path/to/model:/models minillm:latest \
+docker run -d --name minivllm -p 8000:8000 \
+  -v /path/to/model:/models mini-vllm:latest \
   --model /models/qwen-1.8B --device cpu
 
 # GPU（需要 nvidia-container-toolkit）
-docker run -d --name minillm --gpus all -p 8000:8000 \
-  -v /path/to/model:/models minillm:latest \
+docker run -d --name minivllm --gpus all -p 8000:8000 \
+  -v /path/to/model:/models mini-vllm:latest \
   --model /models/qwen-1.8B --device cuda
 ```
 
@@ -522,14 +522,14 @@ docker compose up -d
 
 ```ini
 [Unit]
-Description=miniLLM Inference Server
+Description=mini-vllm Inference Server
 After=network.target
 
 [Service]
 User=your-user
-WorkingDirectory=/path/to/miniLLM
+WorkingDirectory=/path/to/mini-vllm
 Environment="PATH=/path/to/venv/bin"
-ExecStart=/path/to/venv/bin/minillm serve --model /path/to/model --host 0.0.0.0 --port 8000
+ExecStart=/path/to/venv/bin/mini-vllm serve --model /path/to/model --host 0.0.0.0 --port 8000
 Restart=always
 RestartSec=10
 
@@ -538,21 +538,21 @@ WantedBy=multi-user.target
 ```
 
 ```bash
-sudo systemctl daemon-reload && sudo systemctl enable --now minillm
-sudo journalctl -u minillm -f
+sudo systemctl daemon-reload && sudo systemctl enable --now minivllm
+sudo journalctl -u minivllm -f
 ```
 
 ### Nginx 反向代理
 
 ```nginx
-upstream minillm { server 127.0.0.1:8000; }
+upstream minivllm { server 127.0.0.1:8000; }
 
 server {
     listen 80;
     server_name your-domain.com;
 
     location / {
-        proxy_pass http://minillm;
+        proxy_pass http://minivllm;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
@@ -589,7 +589,7 @@ HTTP 服务当前没有暴露该开关，CPU 上运行 HTTP 服务不在支持�
 共用一张卡）；确认 `--tp-size` 的整除约束；确认没有和 `--reload` 同时使用。
 
 **`unrecognized arguments: --verbose`？**
-`-v` / `--verbose` 是顶层参数，写成 `minillm -v serve ...`。
+`-v` / `--verbose` 是顶层参数，写成 `mini-vllm -v serve ...`。
 
 ## ⚠️ 已知限制
 

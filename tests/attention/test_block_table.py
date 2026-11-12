@@ -1,6 +1,6 @@
 """BlockTable：逻辑块 → 物理块的映射表。"""
 
-from minillm.attention.block_table import BlockTable
+from minivllm.attention.block_table import BlockTable
 
 
 class TestBlockTable:

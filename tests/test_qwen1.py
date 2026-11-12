@@ -13,10 +13,10 @@ from pathlib import Path
 import pytest
 import torch
 
-from minillm.engine import Engine
-from minillm.scheduler import SchedulerConfig
-from minillm.sequence import GenerationRequest
-from minillm.tokenizer import TokenizerWrapper
+from minivllm.engine import Engine
+from minivllm.scheduler import SchedulerConfig
+from minivllm.sequence import GenerationRequest
+from minivllm.tokenizer import TokenizerWrapper
 
 # ============================================================================
 # Fixtures

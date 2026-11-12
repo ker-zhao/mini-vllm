@@ -13,9 +13,9 @@ Scheduler 测试
 import pytest
 import torch
 
-from minillm.model_runner import ModelRunner, ModelRunnerOutput
-from minillm.scheduler import Scheduler, SchedulerConfig, SchedulingPolicy
-from minillm.sequence import GenerationRequest, Sequence
+from minivllm.model_runner import ModelRunner, ModelRunnerOutput
+from minivllm.scheduler import Scheduler, SchedulerConfig, SchedulingPolicy
+from minivllm.sequence import GenerationRequest, Sequence
 
 # ============================================================================
 # Fixtures

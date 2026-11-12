@@ -13,22 +13,22 @@ Qwen3.5 组件单元测试
 import pytest
 import torch
 
-from minillm.config import Qwen3_5Config
-from minillm.layers.attention_utils import repeat_kv
-from minillm.layers.gdn_attention import (
+from minivllm.config import Qwen3_5Config
+from minivllm.layers.attention_utils import repeat_kv
+from minivllm.layers.gdn_attention import (
     Qwen3_5GatedDeltaNet,
     Qwen3_5RMSNormGated,
     l2norm,
     torch_chunk_gated_delta_rule,
 )
-from minillm.layers.mlp import SwiGLU_MLP
-from minillm.layers.rms_norm import Qwen3_5RMSNorm
-from minillm.layers.rotary_embedding import (
+from minivllm.layers.mlp import SwiGLU_MLP
+from minivllm.layers.rms_norm import Qwen3_5RMSNorm
+from minivllm.layers.rotary_embedding import (
     Qwen3_5TextRotaryEmbedding,
     apply_rotary_pos_emb,
     rotate_half,
 )
-from minillm.models.qwen3_5.attention import Qwen3_5Attention
+from minivllm.models.qwen3_5.attention import Qwen3_5Attention
 
 # ============================================================================
 # Attention 和 MLP 组件测试

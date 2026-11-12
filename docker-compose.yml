@@ -1,8 +1,8 @@
 services:
-  minillm:
+  mini-vllm:
     build: .
-    image: minillm:latest
-    container_name: minillm-server
+    image: mini-vllm:latest
+    container_name: mini-vllm-server
     ports:
       - "8000:8000"
     volumes:

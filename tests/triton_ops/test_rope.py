@@ -7,8 +7,8 @@
 import pytest
 import torch
 
-from minillm.layers.rotary_embedding import apply_rotary_pos_emb
-from minillm.triton_ops import apply_rope
+from minivllm.layers.rotary_embedding import apply_rotary_pos_emb
+from minivllm.triton_ops import apply_rope
 
 from ._helpers import assert_close
 

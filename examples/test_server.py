@@ -1,8 +1,8 @@
 """
-测试 miniLLM HTTP 服务器
+测试 mini-vllm HTTP 服务器
 
 确保服务器正在运行：
-    minillm serve --model /path/to/model --port 8000
+    mini-vllm serve --model /path/to/model --port 8000
 """
 
 import openai
@@ -106,10 +106,10 @@ def test_models_list():
 def main():
     """运行所有测试"""
     print("=" * 60)
-    print("miniLLM API 测试")
+    print("mini-vllm API 测试")
     print("=" * 60)
     print("\n确保服务器正在运行:")
-    print("  minillm serve --model /path/to/model --port 8000\n")
+    print("  mini-vllm serve --model /path/to/model --port 8000\n")
 
     try:
         # 基础测试

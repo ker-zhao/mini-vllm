@@ -15,9 +15,9 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from minillm.attention.block_manager import BlockManager
-from minillm.attention.paged_attention_triton import paged_attention_triton
-from minillm.layers.rotary_embedding import RotaryEmbedding, apply_rotary_pos_emb
+from minivllm.attention.block_manager import BlockManager
+from minivllm.attention.paged_attention_triton import paged_attention_triton
+from minivllm.layers.rotary_embedding import RotaryEmbedding, apply_rotary_pos_emb
 
 pytestmark = pytest.mark.skipif(
     not torch.cuda.is_available(),

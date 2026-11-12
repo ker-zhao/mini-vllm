@@ -1,7 +1,7 @@
 """
 示例：使用 Scheduler 和 Continuous Batching
 
-演示如何使用 miniLLM 的 Engine 进行高效的批量推理
+演示如何使用 mini-vllm 的 Engine 进行高效的批量推理
 """
 
 import time
@@ -9,9 +9,9 @@ from pathlib import Path
 
 import torch
 
-from minillm import Engine, SchedulerConfig, SchedulingPolicy, load_model
-from minillm.sequence import GenerationRequest
-from minillm.tokenizer import TokenizerWrapper
+from minivllm import Engine, SchedulerConfig, SchedulingPolicy, load_model
+from minivllm.sequence import GenerationRequest
+from minivllm.tokenizer import TokenizerWrapper
 
 
 def example_single_generation(engine, tokenizer):
@@ -195,7 +195,7 @@ def example_monitoring(engine):
 def main():
     """主函数"""
     print("=" * 60)
-    print("miniLLM Scheduler 和 Continuous Batching 示例")
+    print("mini-vllm Scheduler 和 Continuous Batching 示例")
     print("=" * 60)
 
     # 模型路径（需要根据实际情况修改）

@@ -10,9 +10,9 @@
 import pytest
 import torch
 
-from minillm.layers.rotary_embedding import Qwen3_5TextRotaryEmbedding, RotaryEmbedding
-from minillm.loader import DefaultModelLoader, load_model
-from minillm.utils import resolve_dtype
+from minivllm.layers.rotary_embedding import Qwen3_5TextRotaryEmbedding, RotaryEmbedding
+from minivllm.loader import DefaultModelLoader, load_model
+from minivllm.utils import resolve_dtype
 
 # ============================================================================
 # dtype 透传（不需要真实模型，用 monkeypatch 捕获参数）

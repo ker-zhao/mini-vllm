@@ -2,15 +2,15 @@
 
 对照两个参考实现：
 1. 纯 torch 公式（独立 ground truth）
-2. minillm.layers.SwiGLU_MLP（模型实际使用的实现，验证参数顺序一致）
+2. minivllm.layers.SwiGLU_MLP（模型实际使用的实现，验证参数顺序一致）
 """
 
 import pytest
 import torch
 import torch.nn.functional as F
 
-from minillm.layers.mlp import SwiGLU_MLP
-from minillm.triton_ops import swiglu
+from minivllm.layers.mlp import SwiGLU_MLP
+from minivllm.triton_ops import swiglu
 
 from ._helpers import assert_close
 

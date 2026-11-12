@@ -6,7 +6,7 @@ Qwen3.5 权重加载测试
 
 import torch
 
-from minillm.config import Qwen3_5Config
+from minivllm.config import Qwen3_5Config
 from tests.helpers import generate_tokens
 
 

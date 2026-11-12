@@ -8,8 +8,8 @@
 import pytest
 import torch
 
-from minillm.config import Qwen3_5Config
-from minillm.models.qwen3_5 import Qwen3_5ForCausalLM
+from minivllm.config import Qwen3_5Config
+from minivllm.models.qwen3_5 import Qwen3_5ForCausalLM
 from tests.helpers import generate_tokens
 
 

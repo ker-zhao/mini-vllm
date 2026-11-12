@@ -4,8 +4,8 @@
 交给 tests/test_tp_control_flow.py（需要 GPU）。本文件守住的核心是——
 「自举出来的子进程命令，必须能让子进程还原出当前这份配置」。
 
-回归背景：env 入口（``python -m minillm.server``）曾把子进程入口硬编码成
-``minillm.cli serve``，而它自己不传任何 CLI 参数，于是子进程报
+回归背景：env 入口（``python -m minivllm.server``）曾把子进程入口硬编码成
+``minivllm.cli serve``，而它自己不传任何 CLI 参数，于是子进程报
 ``error: the following arguments are required: --model`` 直接退出。
 """
 
@@ -16,9 +16,9 @@ from collections.abc import Iterator, Sequence
 
 import pytest
 
-from minillm.cli import build_parser, extract_subcommand_argv
-from minillm.distributed.bootstrap import build_torchrun_command, maybe_reexec_as_torchrun
-from minillm.launcher import ServeConfig, main_from_env
+from minivllm.cli import build_parser, extract_subcommand_argv
+from minivllm.distributed.bootstrap import build_torchrun_command, maybe_reexec_as_torchrun
+from minivllm.launcher import ServeConfig, main_from_env
 
 # build_torchrun_command 的前 3 项固定是解释器与 torchrun 本身，其后才是 torchrun 的选项
 _TORCHRUN_ARGV_START = 3
@@ -52,11 +52,13 @@ def entry_argv(cmd: Sequence[str]) -> list[str]:
 class TestBuildTorchrunCommand:
     def test_cli_entry_forwards_original_argv(self):
         """CLI 入口：子进程必须拿到 serve 及其后的全部原始参数"""
-        cmd = build_torchrun_command(2, "minillm.cli", ["serve", "--model", "/m", "--tp-size", "2"])
+        cmd = build_torchrun_command(
+            2, "minivllm.cli", ["serve", "--model", "/m", "--tp-size", "2"]
+        )
 
         args = parse_as_torchrun(cmd)
         assert args.module is True
-        assert args.training_script == "minillm.cli"
+        assert args.training_script == "minivllm.cli"
         assert args.training_script_args == ["serve", "--model", "/m", "--tp-size", "2"]
 
         # 子进程的 argv 必须能被 CLI 自己的解析器接受，且模型路径没丢
@@ -67,13 +69,13 @@ class TestBuildTorchrunCommand:
 
     def test_env_entry_targets_server_module(self):
         """env 入口：重启自己，配置靠继承的环境变量传递，因此不带任何参数"""
-        cmd = build_torchrun_command(2, "minillm.server", [])
+        cmd = build_torchrun_command(2, "minivllm.server", [])
 
         args = parse_as_torchrun(cmd)
         assert args.module is True
-        assert args.training_script == "minillm.server"
+        assert args.training_script == "minivllm.server"
         assert args.training_script_args == []
-        assert cmd[-2:] == ["-m", "minillm.server"]
+        assert cmd[-2:] == ["-m", "minivllm.server"]
 
     def test_bare_serve_is_rejected_by_cli_parser(self):
         """反证：零参数的 CLI 入口无法启动 —— 这正是本次 bug 的形态"""
@@ -92,13 +94,13 @@ class TestMaybeReexecAsTorchrun:
             captured["env"] = env
             return subprocess.CompletedProcess(cmd, returncode)
 
-        monkeypatch.setattr("minillm.distributed.bootstrap.subprocess.run", fake_run)
+        monkeypatch.setattr("minivllm.distributed.bootstrap.subprocess.run", fake_run)
         return captured
 
     def test_skips_without_tp(self, monkeypatch: pytest.MonkeyPatch):
         captured = self._spy(monkeypatch)
 
-        code = maybe_reexec_as_torchrun(1, "gloo", entry_module="minillm.server", entry_args=[])
+        code = maybe_reexec_as_torchrun(1, "gloo", entry_module="minivllm.server", entry_args=[])
 
         assert code is None
         assert captured == {}
@@ -109,7 +111,7 @@ class TestMaybeReexecAsTorchrun:
             monkeypatch.setenv(var, "2")
         captured = self._spy(monkeypatch)
 
-        code = maybe_reexec_as_torchrun(2, "gloo", entry_module="minillm.server", entry_args=[])
+        code = maybe_reexec_as_torchrun(2, "gloo", entry_module="minivllm.server", entry_args=[])
 
         assert code is None
         assert captured == {}
@@ -117,35 +119,35 @@ class TestMaybeReexecAsTorchrun:
     def test_spawns_with_env_and_transparent_exit_code(self, monkeypatch: pytest.MonkeyPatch):
         for var in ("WORLD_SIZE", "RANK"):
             monkeypatch.delenv(var, raising=False)
-        monkeypatch.setenv("MINILLM_TP_SIZE", "2")
+        monkeypatch.setenv("MINIVLLM_TP_SIZE", "2")
         captured = self._spy(monkeypatch, returncode=7)
 
         code = maybe_reexec_as_torchrun(
             2,
             "gloo",
-            entry_module="minillm.cli",
+            entry_module="minivllm.cli",
             entry_args=["serve", "--model", "/m"],
         )
 
         assert code == 7  # 子进程退出码原样透传
         assert entry_argv(captured["cmd"]) == [
             "-m",
-            "minillm.cli",
+            "minivllm.cli",
             "serve",
             "--model",
             "/m",
         ]
         # 子进程要拿到后端选择，以及非 driver 里沿用 OMP_NUM_THREADS=1 的约定
-        assert captured["env"]["MINILLM_TP_BACKEND"] == "gloo"
+        assert captured["env"]["MINIVLLM_TP_BACKEND"] == "gloo"
         assert captured["env"]["OMP_NUM_THREADS"] == "1"
-        # 其余环境变量（含 MINILLM_* 配置）整体继承
-        assert captured["env"]["MINILLM_TP_SIZE"] == "2"
+        # 其余环境变量（含 MINIVLLM_* 配置）整体继承
+        assert captured["env"]["MINIVLLM_TP_SIZE"] == "2"
         assert "PATH" in captured["env"]
 
 
 class TestServeConfigFromEnv:
     def test_defaults(self):
-        config = ServeConfig.from_env({"MINILLM_MODEL_PATH": "/m"})
+        config = ServeConfig.from_env({"MINIVLLM_MODEL_PATH": "/m"})
 
         assert config.model_path == "/m"
         assert (config.host, config.port) == ("0.0.0.0", 8000)
@@ -160,17 +162,17 @@ class TestServeConfigFromEnv:
     def test_overrides(self):
         config = ServeConfig.from_env(
             {
-                "MINILLM_MODEL_PATH": "/m",
-                "MINILLM_HOST": "127.0.0.1",
-                "MINILLM_PORT": "9000",
-                "MINILLM_DEVICE": "cuda:1",
-                "MINILLM_MAX_CONCURRENT": "2",
-                "MINILLM_MAX_MODEL_LEN": "512",
-                "MINILLM_MAX_BATCH_TOKENS": "1024",
-                "MINILLM_SCHEDULING_POLICY": "priority",
-                "MINILLM_DISABLE_CORS": "1",
-                "MINILLM_TP_SIZE": "2",
-                "MINILLM_TP_BACKEND": "gloo",
+                "MINIVLLM_MODEL_PATH": "/m",
+                "MINIVLLM_HOST": "127.0.0.1",
+                "MINIVLLM_PORT": "9000",
+                "MINIVLLM_DEVICE": "cuda:1",
+                "MINIVLLM_MAX_CONCURRENT": "2",
+                "MINIVLLM_MAX_MODEL_LEN": "512",
+                "MINIVLLM_MAX_BATCH_TOKENS": "1024",
+                "MINIVLLM_SCHEDULING_POLICY": "priority",
+                "MINIVLLM_DISABLE_CORS": "1",
+                "MINIVLLM_TP_SIZE": "2",
+                "MINIVLLM_TP_BACKEND": "gloo",
             }
         )
 
@@ -186,27 +188,29 @@ class TestServeConfigFromEnv:
 
     @pytest.mark.parametrize("raw", ["1", "true", "YES", "On"])
     def test_disable_cors_truthy(self, raw: str):
-        config = ServeConfig.from_env({"MINILLM_MODEL_PATH": "/m", "MINILLM_DISABLE_CORS": raw})
+        config = ServeConfig.from_env({"MINIVLLM_MODEL_PATH": "/m", "MINIVLLM_DISABLE_CORS": raw})
         assert config.disable_cors is True
 
     @pytest.mark.parametrize("raw", ["0", "false", "No", "OFF", ""])
     def test_disable_cors_falsy(self, raw: str):
-        config = ServeConfig.from_env({"MINILLM_MODEL_PATH": "/m", "MINILLM_DISABLE_CORS": raw})
+        config = ServeConfig.from_env({"MINIVLLM_MODEL_PATH": "/m", "MINIVLLM_DISABLE_CORS": raw})
         assert config.disable_cors is False
 
-    @pytest.mark.parametrize("env", [{}, {"MINILLM_MODEL_PATH": ""}, {"MINILLM_MODEL_PATH": "  "}])
+    @pytest.mark.parametrize(
+        "env", [{}, {"MINIVLLM_MODEL_PATH": ""}, {"MINIVLLM_MODEL_PATH": "  "}]
+    )
     def test_missing_model_path(self, env: dict):
-        with pytest.raises(ValueError, match="MINILLM_MODEL_PATH"):
+        with pytest.raises(ValueError, match="MINIVLLM_MODEL_PATH"):
             ServeConfig.from_env(env)
 
     @pytest.mark.parametrize(
         "env",
         [
-            {"MINILLM_MODEL_PATH": "/m", "MINILLM_PORT": "八千"},
-            {"MINILLM_MODEL_PATH": "/m", "MINILLM_TP_SIZE": "许多"},
-            {"MINILLM_MODEL_PATH": "/m", "MINILLM_DISABLE_CORS": "maybe"},
-            {"MINILLM_MODEL_PATH": "/m", "MINILLM_SCHEDULING_POLICY": "random"},
-            {"MINILLM_MODEL_PATH": "/m", "MINILLM_TP_BACKEND": "mpi"},
+            {"MINIVLLM_MODEL_PATH": "/m", "MINIVLLM_PORT": "八千"},
+            {"MINIVLLM_MODEL_PATH": "/m", "MINIVLLM_TP_SIZE": "许多"},
+            {"MINIVLLM_MODEL_PATH": "/m", "MINIVLLM_DISABLE_CORS": "maybe"},
+            {"MINIVLLM_MODEL_PATH": "/m", "MINIVLLM_SCHEDULING_POLICY": "random"},
+            {"MINIVLLM_MODEL_PATH": "/m", "MINIVLLM_TP_BACKEND": "mpi"},
         ],
     )
     def test_invalid_values_name_the_variable(self, env: dict):
@@ -214,7 +218,7 @@ class TestServeConfigFromEnv:
         with pytest.raises(ValueError) as excinfo:
             ServeConfig.from_env(env)
 
-        assert any(name in str(excinfo.value) for name in env if name != "MINILLM_MODEL_PATH")
+        assert any(name in str(excinfo.value) for name in env if name != "MINIVLLM_MODEL_PATH")
 
 
 class TestServeConfigFromCliArgs:
@@ -258,7 +262,7 @@ class TestExtractSubcommandArgv:
         assert extract_subcommand_argv(argv, "serve") == ["--model", "/m"]
 
     def test_with_global_flag_before_subcommand(self):
-        """``minillm -v serve ...`` 时子命令不在 argv[1]，不能按固定下标切"""
+        """``mini-vllm -v serve ...`` 时子命令不在 argv[1]，不能按固定下标切"""
         argv = ["-v", "serve", "--model", "/m", "--tp-size", "2"]
         assert extract_subcommand_argv(argv, "serve") == ["--model", "/m", "--tp-size", "2"]
 
@@ -274,13 +278,13 @@ class TestEnvEntryPoint:
     def test_reexecs_as_server_module(self, monkeypatch: pytest.MonkeyPatch):
         """端到端复现用户场景：env 入口 + TP=2 时的自举命令
 
-        修好前这里会是零参数的 ``-m minillm.cli serve``，子进程 argparse 报错。
+        修好前这里会是零参数的 ``-m minivllm.cli serve``，子进程 argparse 报错。
         """
         for var in ("WORLD_SIZE", "RANK"):
             monkeypatch.delenv(var, raising=False)
-        monkeypatch.setenv("MINILLM_MODEL_PATH", "/m")
-        monkeypatch.setenv("MINILLM_TP_SIZE", "2")
-        monkeypatch.setenv("MINILLM_TP_BACKEND", "gloo")
+        monkeypatch.setenv("MINIVLLM_MODEL_PATH", "/m")
+        monkeypatch.setenv("MINIVLLM_TP_SIZE", "2")
+        monkeypatch.setenv("MINIVLLM_TP_BACKEND", "gloo")
 
         captured: dict = {}
 
@@ -288,34 +292,34 @@ class TestEnvEntryPoint:
             captured["cmd"] = list(cmd)
             return subprocess.CompletedProcess(cmd, 0)
 
-        monkeypatch.setattr("minillm.distributed.bootstrap.subprocess.run", fake_run)
+        monkeypatch.setattr("minivllm.distributed.bootstrap.subprocess.run", fake_run)
 
         with pytest.raises(SystemExit) as excinfo:
             main_from_env()
 
         assert excinfo.value.code == 0
-        assert entry_argv(captured["cmd"]) == ["-m", "minillm.server"]
+        assert entry_argv(captured["cmd"]) == ["-m", "minivllm.server"]
 
     def test_missing_model_path_exits_with_message(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
     ):
-        monkeypatch.delenv("MINILLM_MODEL_PATH", raising=False)
+        monkeypatch.delenv("MINIVLLM_MODEL_PATH", raising=False)
 
         with pytest.raises(SystemExit) as excinfo:
             main_from_env()
 
         assert excinfo.value.code == 1
-        assert "MINILLM_MODEL_PATH" in capsys.readouterr().err
+        assert "MINIVLLM_MODEL_PATH" in capsys.readouterr().err
 
     def test_default_config_does_not_reexec(self, monkeypatch: pytest.MonkeyPatch):
-        """默认配置（未设 MINILLM_TP_SIZE）不会自举，当前进程继续干活"""
-        monkeypatch.setenv("MINILLM_MODEL_PATH", "/m")
-        monkeypatch.delenv("MINILLM_TP_SIZE", raising=False)
+        """默认配置（未设 MINIVLLM_TP_SIZE）不会自举，当前进程继续干活"""
+        monkeypatch.setenv("MINIVLLM_MODEL_PATH", "/m")
+        monkeypatch.delenv("MINIVLLM_TP_SIZE", raising=False)
 
         def boom(*args, **kwargs):  # pragma: no cover - 走到就说明逻辑错了
             raise AssertionError("TP 关闭时不应自举")
 
-        monkeypatch.setattr("minillm.distributed.bootstrap.subprocess.run", boom)
+        monkeypatch.setattr("minivllm.distributed.bootstrap.subprocess.run", boom)
 
         config = ServeConfig.from_env()
 
@@ -324,7 +328,7 @@ class TestEnvEntryPoint:
             maybe_reexec_as_torchrun(
                 config.tensor_parallel_size,
                 config.tp_backend,
-                entry_module="minillm.server",
+                entry_module="minivllm.server",
                 entry_args=[],
             )
             is None
@@ -334,14 +338,14 @@ class TestEnvEntryPoint:
 class TestInitLogger:
     def test_does_not_propagate(self):
         """自带 handler 的 logger 不再向 root 传播，避免入口下重复打印两遍"""
-        from minillm.utils import init_logger
+        from minivllm.utils import init_logger
 
-        assert init_logger("minillm.test.propagate").propagate is False
+        assert init_logger("minivllm.test.propagate").propagate is False
 
     def test_configure_logging_is_idempotent(self):
         import logging
 
-        from minillm.utils import configure_logging
+        from minivllm.utils import configure_logging
 
         root = logging.getLogger()
         before = list(root.handlers)
@@ -353,7 +357,7 @@ class TestInitLogger:
 
 
 def test_in_torchrun_reflects_env(monkeypatch: pytest.MonkeyPatch):
-    from minillm.distributed.bootstrap import in_torchrun
+    from minivllm.distributed.bootstrap import in_torchrun
 
     for var in ("WORLD_SIZE", "RANK"):
         monkeypatch.delenv(var, raising=False)

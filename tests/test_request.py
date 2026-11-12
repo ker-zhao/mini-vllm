@@ -5,7 +5,7 @@ import time
 import pytest
 import torch
 
-from minillm.sequence import GenerationRequest
+from minivllm.sequence import GenerationRequest
 
 
 def test_request_default_values():

@@ -1,5 +1,5 @@
 [project]
-name = "minillm"
+name = "mini-vllm"
 version = "0.1.0"
 description = "Mini LLM Inference Engine - Model Loader for HuggingFace format models"
 readme = "README.md"
@@ -34,14 +34,14 @@ server = [
 ]
 
 [project.scripts]
-minillm = "minillm.cli:main"
+mini-vllm = "minivllm.cli:main"
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["minillm"]
+packages = ["minivllm"]
 
 # Ruff 配置
 [tool.ruff]
@@ -81,8 +81,8 @@ ignore = [
 "__init__.py" = ["F401", "N999"]  # unused imports in __init__.py, ignore module naming
 "__main__.py" = ["N999"]          # ignore module naming for __main__ entry points
 "tests/*" = ["S101"]              # assert statements in tests
-"minillm/attention/triton_*.py" = ["N802", "N803"]  # Triton kernels use uppercase for constexpr params
-"minillm/triton_ops/*.py" = ["N803"]  # 同上：Triton constexpr 参数用大写
+"minivllm/attention/triton_*.py" = ["N802", "N803"]  # Triton kernels use uppercase for constexpr params
+"minivllm/triton_ops/*.py" = ["N803"]  # 同上：Triton constexpr 参数用大写
 
 [tool.ruff.format]
 quote-style = "double"

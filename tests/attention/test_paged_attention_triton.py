@@ -3,8 +3,8 @@
 import pytest
 import torch
 
-from minillm.attention.paged_attention_naive import paged_attention_naive
-from minillm.attention.paged_attention_triton import (
+from minivllm.attention.paged_attention_naive import paged_attention_naive
+from minivllm.attention.paged_attention_triton import (
     paged_attention_triton,
     write_kv_to_cache_triton,
 )

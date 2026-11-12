@@ -132,9 +132,9 @@ class TestTensorParallelEquivalence:
         固定输入 + temperature=0 时 argmax 是确定性的；all-reduce 带来的
         1e-2 量级扰动不足以翻转 top-1，所以这里要求精确相等。
         """
-        from minillm.engine import Engine
-        from minillm.scheduler import SchedulerConfig
-        from minillm.sequence import GenerationRequest
+        from minivllm.engine import Engine
+        from minivllm.scheduler import SchedulerConfig
+        from minivllm.sequence import GenerationRequest
 
         tp2_tokens, input_ids = tp2_generate_dump
 

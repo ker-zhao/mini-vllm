@@ -2,8 +2,8 @@
 
 import torch
 
-from minillm.attention.block_table import BlockTable
-from minillm.sequence import (
+from minivllm.attention.block_table import BlockTable
+from minivllm.sequence import (
     FINISH_EOS,
     FINISH_MAX_TOKENS,
     FINISH_STOP,

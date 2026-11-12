@@ -1,7 +1,7 @@
 """
 Qwen1 端到端集成测试：Triton 算子路径 vs torch 参考路径
 
-验证 ``MINILLM_USE_TRITON_OPS`` 开关切换的两条路径产出一致的结果，
+验证 ``MINIVLLM_USE_TRITON_OPS`` 开关切换的两条路径产出一致的结果，
 覆盖传统 KV cache 与 Paged Attention 两条 attention 路径。
 
 注意：fp16 下两条路径的差异来自不同的舍入顺序（Triton kernel 全程用
@@ -12,10 +12,10 @@ fp32 中间结果），量级在 fp16 精度极限附近，因此比较用相对
 import pytest
 import torch
 
-from minillm import load_model
-from minillm.attention.block_manager import BlockManager
-from minillm.tokenizer import TokenizerWrapper
-from minillm.triton_ops.switch import set_triton_ops
+from minivllm import load_model
+from minivllm.attention.block_manager import BlockManager
+from minivllm.tokenizer import TokenizerWrapper
+from minivllm.triton_ops.switch import set_triton_ops
 
 pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA not available")
 

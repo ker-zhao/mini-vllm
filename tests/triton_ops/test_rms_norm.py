@@ -2,14 +2,14 @@
 
 对照两个参考实现：
 1. 纯 torch 公式（不依赖项目代码，作为独立 ground truth）
-2. minillm.layers.RMSNorm（模型实际使用的实现）
+2. minivllm.layers.RMSNorm（模型实际使用的实现）
 """
 
 import pytest
 import torch
 
-from minillm.layers.rms_norm import RMSNorm
-from minillm.triton_ops import rms_norm
+from minivllm.layers.rms_norm import RMSNorm
+from minivllm.triton_ops import rms_norm
 
 from ._helpers import assert_close
 

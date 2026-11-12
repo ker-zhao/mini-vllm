@@ -3,7 +3,7 @@
 import pytest
 import torch
 
-from minillm.attention.block_manager import BlockManager
+from minivllm.attention.block_manager import BlockManager
 
 
 class TestBlockManager:

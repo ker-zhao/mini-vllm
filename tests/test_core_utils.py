@@ -14,10 +14,10 @@ from pathlib import Path
 import pytest
 import torch
 
-from minillm.model_runner import ModelRunnerOutput
-from minillm.models import MODELS, get_config_class, get_model_class, list_supported_architectures
-from minillm.scheduler import ScheduledRequest, SchedulerOutput
-from minillm.utils import resolve_dtype, resolve_model_path, validate_model_directory
+from minivllm.model_runner import ModelRunnerOutput
+from minivllm.models import MODELS, get_config_class, get_model_class, list_supported_architectures
+from minivllm.scheduler import ScheduledRequest, SchedulerOutput
+from minivllm.utils import resolve_dtype, resolve_model_path, validate_model_directory
 
 # ============================================================
 # dtype 工具测试
@@ -123,7 +123,7 @@ class TestModelRegistry:
         assert get_model_class("QWenLMHeadModel") is not None
 
     def test_get_config_class(self):
-        from minillm.config import ModelConfig, Qwen3_5Config
+        from minivllm.config import ModelConfig, Qwen3_5Config
 
         assert get_config_class("QWenLMHeadModel") is ModelConfig
         assert get_config_class("Qwen3_5ForConditionalGeneration") is Qwen3_5Config
@@ -135,7 +135,7 @@ class TestModelRegistry:
 
     def test_registry_entries_are_complete(self):
         """每个登记项都要有模型类与配置类，且能被 list 出来"""
-        from minillm.models.base_model import BaseModel
+        from minivllm.models.base_model import BaseModel
 
         for architecture, (model_class, config_class) in MODELS.items():
             assert issubclass(model_class, BaseModel), architecture

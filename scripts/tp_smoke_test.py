@@ -63,11 +63,11 @@ def main() -> int:
     local_rank = int(os.environ.get("LOCAL_RANK", rank))
     world_size = int(os.environ["WORLD_SIZE"])
 
-    from minillm.distributed.context import TPContext, destroy_distributed
-    from minillm.distributed.switch import set_tp_context
-    from minillm.distributed.switch import tp_size as current_tp_size
-    from minillm.loader import load_model
-    from minillm.utils import resolve_device
+    from minivllm.distributed.context import TPContext, destroy_distributed
+    from minivllm.distributed.switch import set_tp_context
+    from minivllm.distributed.switch import tp_size as current_tp_size
+    from minivllm.loader import load_model
+    from minivllm.utils import resolve_device
 
     device = resolve_device(args.device, local_rank)
     if device.startswith("cuda"):
@@ -128,7 +128,7 @@ def main() -> int:
 
 def run_forward(model, input_ids: torch.Tensor, log) -> torch.Tensor:
     """2-D 前向（传统 KV cache 路径），返回 all-gather 后的全量 logits"""
-    from minillm.distributed.comm import all_gather_last_dim
+    from minivllm.distributed.comm import all_gather_last_dim
 
     with torch.no_grad():
         logits, _ = model(input_ids.unsqueeze(0))
@@ -149,9 +149,9 @@ def run_forward(model, input_ids: torch.Tensor, log) -> torch.Tensor:
 
 def run_generate(model, input_ids: torch.Tensor, device: str, num_tokens: int, log) -> torch.Tensor:
     """走完整 Engine 生成路径（PagedAttention + 采样同步），返回生成的 token 序列"""
-    from minillm.engine import Engine
-    from minillm.scheduler import SchedulerConfig
-    from minillm.sequence import GenerationRequest
+    from minivllm.engine import Engine
+    from minivllm.scheduler import SchedulerConfig
+    from minivllm.sequence import GenerationRequest
 
     engine = Engine(
         model,

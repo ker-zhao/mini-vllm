@@ -2,7 +2,7 @@
 
 ## Project Structure & Module Organization
 
-Runtime code lives in `minillm/`. The main layers are `engine.py` + `model_runner.py` (execution), `scheduler.py` (request batching), `attention/` (paged attention reference and Triton kernels), `sequence.py` + `sampler.py` (request state and sampling), `models/` (Qwen implementations), `loader.py` (weight loading), and `server/`/`service.py`/`streaming.py` (HTTP/API integration). Configuration lives in `minillm/config.py`, and both launch entry points are driven by the `OPTIONS` table in `minillm/launcher.py`; reusable layers and utilities are in `layers/` and `utils.py`. Tests are under `tests/`, with attention-specific tests in `tests/attention/`. Put examples in `examples/` and performance experiments in `benchmarks/`. User-facing usage documentation lives in `README.md`, while architecture and development conventions live in `CLAUDE.md`; only recreate `docs/` when a topic outgrows the README.
+Runtime code lives in `minivllm/`. The main layers are `engine.py` + `model_runner.py` (execution), `scheduler.py` (request batching), `attention/` (paged attention reference and Triton kernels), `sequence.py` + `sampler.py` (request state and sampling), `models/` (Qwen implementations), `loader.py` (weight loading), and `server/`/`service.py`/`streaming.py` (HTTP/API integration). Configuration lives in `minivllm/config.py`, and both launch entry points are driven by the `OPTIONS` table in `minivllm/launcher.py`; reusable layers and utilities are in `layers/` and `utils.py`. Tests are under `tests/`, with attention-specific tests in `tests/attention/`. Put examples in `examples/` and performance experiments in `benchmarks/`. User-facing usage documentation lives in `README.md`, while architecture and development conventions live in `CLAUDE.md`; only recreate `docs/` when a topic outgrows the README.
 
 ## Build, Test, and Development Commands
 
@@ -16,7 +16,7 @@ pytest tests/test_scheduler.py -q     # focused test file
 ruff check . && ruff format .         # lint and format
 mypy .
 pre-commit run --all-files
-minillm serve --model /path/to/model --device cuda
+mini-vllm serve --model /path/to/model --device cuda
 ```
 
 Do not run slow model tests in parallel; they may load multi-gigabyte checkpoints. Use `scripts/start_server.sh` or the Docker files for deployment checks.
@@ -27,7 +27,7 @@ Follow Ruff's `pyproject.toml` configuration: four spaces, double quotes, a 100-
 
 ## Testing Guidelines
 
-Pytest discovers `tests/test_*.py` and `test_*` functions. Mark resource-heavy or environment-dependent cases with `@pytest.mark.slow`; use `integration`, `semantic`, and `comparison` for their respective test categories. Add or update focused tests with each behavior change, then run the relevant fast subset and any affected marked tests. Use `pytest --cov=minillm` when coverage is useful; no fixed percentage is configured.
+Pytest discovers `tests/test_*.py` and `test_*` functions. Mark resource-heavy or environment-dependent cases with `@pytest.mark.slow`; use `integration`, `semantic`, and `comparison` for their respective test categories. Add or update focused tests with each behavior change, then run the relevant fast subset and any affected marked tests. Use `pytest --cov=minivllm` when coverage is useful; no fixed percentage is configured.
 
 ## Commit & Pull Request Guidelines
 

@@ -11,9 +11,9 @@ End-to-End 集成测试：Triton Paged Attention Kernel 与 BlockManager、Qwen 
 import pytest
 import torch
 
-from minillm.attention.block_manager import BlockManager
-from minillm.attention.paged_attention_naive import paged_attention_naive
-from minillm.attention.paged_attention_triton import paged_attention_triton
+from minivllm.attention.block_manager import BlockManager
+from minivllm.attention.paged_attention_naive import paged_attention_naive
+from minivllm.attention.paged_attention_triton import paged_attention_triton
 
 pytestmark = pytest.mark.skipif(
     not torch.cuda.is_available(),

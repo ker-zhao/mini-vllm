@@ -17,15 +17,15 @@ from pathlib import Path
 import pytest
 import torch
 
-from minillm import Engine, SchedulerConfig
-from minillm.sequence import GenerationRequest
+from minivllm import Engine, SchedulerConfig
+from minivllm.sequence import GenerationRequest
 
 # Baseline 结果缓存目录（文件名带模型 key，两个模型各自缓存）
 BASELINE_CACHE_DIR = "/tmp"
 
 
 def _baseline_cache_path(model_key: str) -> Path:
-    return Path(BASELINE_CACHE_DIR) / f"minillm_baseline_cache_{model_key}.json"
+    return Path(BASELINE_CACHE_DIR) / f"minivllm_baseline_cache_{model_key}.json"
 
 
 # ============================================================
@@ -45,7 +45,7 @@ def baseline_results(http_model_key, http_test_client):
     print("\n生成 Baseline 结果...")
 
     # 模型和 tokenizer 直接复用 HTTP 服务已加载的实例，避免第二份权重占显存
-    from minillm.server.state import app_state
+    from minivllm.server.state import app_state
 
     model = app_state.inference_service.model
     tokenizer = app_state.tokenizer
@@ -483,7 +483,7 @@ class TestAPIStreaming:
 
         与 vLLM 一致：token 序列不截断，只在文本输出里排除停止序列。
         """
-        from minillm.server.state import app_state
+        from minivllm.server.state import app_state
 
         tokenizer = app_state.tokenizer
         payload = {

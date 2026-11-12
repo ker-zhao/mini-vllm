@@ -8,8 +8,8 @@ from collections.abc import Callable, Iterator
 
 import pytest
 
-from minillm.distributed.context import TPContext
-from minillm.distributed.switch import set_tp_context
+from minivllm.distributed.context import TPContext
+from minivllm.distributed.switch import set_tp_context
 
 
 @pytest.fixture

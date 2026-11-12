@@ -3,11 +3,11 @@
 import pytest
 import torch
 
-from minillm.engine import Engine
-from minillm.sampler import Sampler
-from minillm.scheduler import SchedulerConfig
-from minillm.sequence import GenerationRequest, Sequence
-from minillm.tokenizer import TokenizerWrapper
+from minivllm.engine import Engine
+from minivllm.sampler import Sampler
+from minivllm.scheduler import SchedulerConfig
+from minivllm.sequence import GenerationRequest, Sequence
+from minivllm.tokenizer import TokenizerWrapper
 
 
 @pytest.fixture(scope="module")

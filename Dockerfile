@@ -1,4 +1,4 @@
-# Dockerfile for miniLLM Inference Server
+# Dockerfile for mini-vllm Inference Server
 #
 # NOTE: Docker 部署当前「未维护、暂不可用」（见 README「部署」章节）：
 # 基础镜像与构建流程有改动但未完成完整的构建验证。
@@ -44,5 +44,5 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
   CMD curl -f http://localhost:8000/health || exit 1
 
 # 启动命令
-ENTRYPOINT ["minillm", "serve"]
+ENTRYPOINT ["mini-vllm", "serve"]
 CMD ["--host", "0.0.0.0", "--port", "8000"]

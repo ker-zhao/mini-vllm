@@ -1,6 +1,6 @@
-"""可复现的 miniLLM / vLLM 离线批量吞吐基准；两个引擎分别在各自环境运行。
+"""可复现的 mini-vllm / vLLM 离线批量吞吐基准；两个引擎分别在各自环境运行。
 
-先生成一次共享负载 JSON，再分别用两个 Python 环境运行 --engine minillm / vllm。
+先生成一次共享负载 JSON，再分别用两个 Python 环境运行 --engine minivllm / vllm。
 模型加载、预热及 JSON 读取均不计时；计时包括批量调度、模型前向和采样。
 """
 
@@ -72,7 +72,7 @@ def synchronize_cuda() -> None:
     torch.cuda.synchronize()
 
 
-def run_minillm(
+def run_minivllm(
     model_path: str,
     requests: list[dict[str, Any]],
     repeats: int,
@@ -83,11 +83,11 @@ def run_minillm(
 ) -> tuple[str, list[dict[str, Any]]]:
     import torch
 
-    import minillm
-    from minillm.engine import Engine
-    from minillm.loader import load_model
-    from minillm.scheduler import SchedulerConfig
-    from minillm.sequence import GenerationRequest
+    import minivllm
+    from minivllm.engine import Engine
+    from minivllm.loader import load_model
+    from minivllm.scheduler import SchedulerConfig
+    from minivllm.sequence import GenerationRequest
 
     model = load_model(model_path, device="cuda", dtype=torch.float16)
     config = model.config
@@ -112,11 +112,11 @@ def run_minillm(
         ]
         sequences = engine.generate_batch(inputs)
         if any(sequence.finish_reason != "max_tokens" for sequence in sequences):
-            raise RuntimeError("miniLLM 的请求未按 max_tokens 结束")
+            raise RuntimeError("mini-vllm 的请求未按 max_tokens 结束")
         return [sequence.num_generated_tokens for sequence in sequences]
 
     generate([{"prompt_token_ids": requests[0]["prompt_token_ids"], "max_tokens": 1}])
-    engine_name = "miniLLM"
+    engine_name = "mini-vllm"
     results = []
     for index in range(repeats):
         synchronize_cuda()
@@ -130,7 +130,7 @@ def run_minillm(
             file=sys.stderr,
             flush=True,
         )
-    return getattr(minillm, "__version__", "local source"), results
+    return getattr(minivllm, "__version__", "local source"), results
 
 
 def run_vllm(
@@ -193,7 +193,7 @@ def run_vllm(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--engine", choices=("minillm", "vllm"))
+    parser.add_argument("--engine", choices=("minivllm", "vllm"))
     parser.add_argument("--workload", type=Path, required=True)
     parser.add_argument("--create", action="store_true", help="生成共享负载，不运行引擎")
     parser.add_argument("--model", help="运行时的本地模型 snapshot 目录")
@@ -222,8 +222,8 @@ def main() -> None:
     workload_bytes = args.workload.read_bytes()
     workload = json.loads(workload_bytes)
     requests = validate_workload(workload, args.max_model_len)
-    if args.engine == "minillm":
-        version, runs = run_minillm(
+    if args.engine == "minivllm":
+        version, runs = run_minivllm(
             args.model,
             requests,
             args.repeats,
@@ -252,7 +252,7 @@ def main() -> None:
         "max_model_len": args.max_model_len,
         "max_num_seqs": args.max_num_seqs,
         "max_num_batched_tokens": args.max_num_batched_tokens,
-        "num_gpu_blocks": args.num_gpu_blocks if args.engine == "minillm" else None,
+        "num_gpu_blocks": args.num_gpu_blocks if args.engine == "minivllm" else None,
         "gpu_memory_utilization": (args.gpu_memory_utilization if args.engine == "vllm" else None),
         "dtype": "float16",
         "temperature": 0.0,

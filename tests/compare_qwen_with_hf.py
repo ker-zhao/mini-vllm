@@ -2,7 +2,7 @@
 Qwen-1.8B 模型对比测试脚本
 ==============================
 
-此脚本用于对比 miniLLM 实现的 Qwen-1.8B 模型与 Hugging Face 官方实现的输出一致性。
+此脚本用于对比 mini-vllm 实现的 Qwen-1.8B 模型与 Hugging Face 官方实现的输出一致性。
 
 测试内容
 --------
@@ -64,7 +64,7 @@ Qwen-1.8B 模型对比测试脚本
 
 输出示例
 --------
-    🎉 所有测试通过！miniLLM 实现与 HF 完全一致！
+    🎉 所有测试通过！mini-vllm 实现与 HF 完全一致！
     总计: 6/6 测试通过
 
 """
@@ -78,7 +78,7 @@ from transformers import AutoModelForCausalLM, AutoTokenizer
 # 添加当前项目到 Python 路径
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from minillm import load_model
+from minivllm import load_model
 
 # 测试使用的模型路径
 QWEN_PATH = (
@@ -106,7 +106,7 @@ def load_models():
     device = "cuda" if torch.cuda.is_available() else "cpu"
     print(f"\n使用设备: {device}")
 
-    print("\n[1/3] 加载 miniLLM 模型...")
+    print("\n[1/3] 加载 mini-vllm 模型...")
     our_model = load_model(str(QWEN_PATH), device=device)
     our_model.eval()
 
@@ -419,7 +419,7 @@ def test_next_token_probabilities(our_model, hf_model, tokenizer, device):
 def main():
     print("\n" + "=" * 80)
     print("Qwen-1.8B 模型对比测试")
-    print("miniLLM vs Hugging Face 官方实现")
+    print("mini-vllm vs Hugging Face 官方实现")
     print("=" * 80 + "\n")
 
     # 加载模型
@@ -478,7 +478,7 @@ def main():
     print(f"\n总计: {passed_count}/{total_count} 测试通过")
 
     if passed_count == total_count:
-        print("\n🎉 所有测试通过！miniLLM 实现与 HF 完全一致！")
+        print("\n🎉 所有测试通过！mini-vllm 实现与 HF 完全一致！")
         print("=" * 80 + "\n")
         return 0
     print(f"\n⚠️  有 {total_count - passed_count} 个测试失败")

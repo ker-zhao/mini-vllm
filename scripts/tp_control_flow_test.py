@@ -27,8 +27,8 @@ import torch.distributed as dist
 
 def build_tiny_model(device: str):
     """构造一个确定性的微型模型（各 rank 权重一致）"""
-    from minillm.config import ModelConfig
-    from minillm.models.qwen.model import QWenLMHeadModel
+    from minivllm.config import ModelConfig
+    from minivllm.models.qwen.model import QWenLMHeadModel
 
     config = ModelConfig(
         model_path="/tmp/tiny",
@@ -54,13 +54,13 @@ def main() -> int:
     local_rank = int(os.environ.get("LOCAL_RANK", rank))
     world_size = int(os.environ["WORLD_SIZE"])
 
-    from minillm.async_engine import AsyncEngine, StreamEnd
-    from minillm.distributed.context import TPContext, destroy_distributed
-    from minillm.distributed.switch import is_driver, set_tp_context
-    from minillm.engine import Engine
-    from minillm.scheduler import SchedulerConfig
-    from minillm.sequence import GenerationRequest
-    from minillm.utils import resolve_device
+    from minivllm.async_engine import AsyncEngine, StreamEnd
+    from minivllm.distributed.context import TPContext, destroy_distributed
+    from minivllm.distributed.switch import is_driver, set_tp_context
+    from minivllm.engine import Engine
+    from minivllm.scheduler import SchedulerConfig
+    from minivllm.sequence import GenerationRequest
+    from minivllm.utils import resolve_device
 
     device = resolve_device(os.environ.get("TP_DEVICE", "cuda:0"), local_rank)
     if device.startswith("cuda"):

@@ -15,9 +15,9 @@ from pathlib import Path
 
 import torch
 
-from minillm import Engine, SchedulerConfig, load_model
-from minillm.sequence import GenerationRequest
-from minillm.tokenizer import TokenizerWrapper
+from minivllm import Engine, SchedulerConfig, load_model
+from minivllm.sequence import GenerationRequest
+from minivllm.tokenizer import TokenizerWrapper
 
 
 def _make_requests(prompts: list[str], tokenizer, max_tokens: int) -> list[GenerationRequest]:
@@ -51,7 +51,7 @@ def report(title: str, elapsed: float, total_tokens: int, num_requests: int) -> 
 
 def run_benchmark() -> None:
     print("=" * 70)
-    print("miniLLM Continuous Batching 性能基准")
+    print("mini-vllm Continuous Batching 性能基准")
     print("=" * 70)
 
     model_path = (

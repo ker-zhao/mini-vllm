@@ -53,7 +53,7 @@ def qwen1_model(qwen1_model_path):
     Yields:
         model: 加载的模型实例
     """
-    from minillm import load_model
+    from minivllm import load_model
 
     print(f"\n[conftest] 加载 Qwen 1.8B 模型: {qwen1_model_path}")
     model = load_model(qwen1_model_path, device="cuda")
@@ -124,7 +124,7 @@ def qwen35_model(qwen35_model_path):
     Yields:
         model: 加载的模型实例
     """
-    from minillm import load_model
+    from minivllm import load_model
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     print(f"\n[conftest] 加载 Qwen3.5 0.8B 模型: {qwen35_model_path}")
@@ -192,8 +192,8 @@ def http_test_client(http_model_key, http_model_path):
     """
     from fastapi.testclient import TestClient
 
-    from minillm.server.app import create_app
-    from minillm.server.state import app_state, get_inference_service
+    from minivllm.server.app import create_app
+    from minivllm.server.state import app_state, get_inference_service
 
     print(f"\n[conftest] 创建 FastAPI app ({http_model_key}): {http_model_path}")
 

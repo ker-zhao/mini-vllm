@@ -4,7 +4,7 @@
 
 使用方法:
 1. 在一个终端启动服务器:
-   minillm serve --model <model_path> --port 8000 --device cuda
+   mini-vllm serve --model <model_path> --port 8000 --device cuda
 
 2. 在另一个终端运行此脚本:
    python tests/manual_api_verification.py
@@ -23,7 +23,7 @@ import openai
 import requests
 
 # 配置
-BASELINE_FILE = "/tmp/minillm_baseline_cache.json"
+BASELINE_FILE = "/tmp/minivllm_baseline_cache.json"
 API_BASE_URL = "http://localhost:8000"
 
 
@@ -53,7 +53,7 @@ def check_server():
         print(f"❌ 无法连接到服务器: {API_BASE_URL}")
         print(f"   错误: {e}\n")
         print("请确保服务器正在运行:")
-        print("   minillm serve --model <model_path> --port 8000 --device cuda\n")
+        print("   mini-vllm serve --model <model_path> --port 8000 --device cuda\n")
         return False
 
 
@@ -276,7 +276,7 @@ def print_summary(results):
 def main():
     """主函数"""
     print("\n" + "=" * 70)
-    print("miniLLM API 一致性手动验证")
+    print("mini-vllm API 一致性手动验证")
     print("=" * 70 + "\n")
 
     # 1. 检查服务器
@@ -294,7 +294,7 @@ def main():
     # 4. 测试流式输出
     test_stream_consistency()
 
-    # 5. 测试 Chat API（chat 接口当前停用，见 minillm/server/routes.py 的 ENABLE_CHAT_API）
+    # 5. 测试 Chat API（chat 接口当前停用，见 minivllm/server/routes.py 的 ENABLE_CHAT_API）
     # test_chat_api()
 
     # 6. 打印摘要

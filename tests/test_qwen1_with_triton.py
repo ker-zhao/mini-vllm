@@ -13,8 +13,8 @@ from pathlib import Path
 import pytest
 import torch
 
-from minillm.attention.block_manager import BlockManager
-from minillm.attention.paged_attention_triton import paged_attention_triton
+from minivllm.attention.block_manager import BlockManager
+from minivllm.attention.paged_attention_triton import paged_attention_triton
 
 pytestmark = pytest.mark.skipif(
     not torch.cuda.is_available(),

@@ -7,10 +7,10 @@
 
 import torch
 
-from minillm.engine import Engine
-from minillm.models.base_model import BaseModel
-from minillm.scheduler import SchedulerConfig
-from minillm.sequence import GenerationRequest
+from minivllm.engine import Engine
+from minivllm.models.base_model import BaseModel
+from minivllm.scheduler import SchedulerConfig
+from minivllm.sequence import GenerationRequest
 
 
 def make_engine(

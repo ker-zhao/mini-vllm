@@ -13,7 +13,7 @@ cd "$REPO_ROOT"
 rm -f "$LOG"
 
 setsid python -m torch.distributed.run --standalone --nnodes=1 --nproc-per-node=2 \
-  -m minillm.cli serve --model "$MODEL" \
+  -m minivllm.cli serve --model "$MODEL" \
   --tp-size 2 --device cuda:0 --tp-backend gloo \
   --host 127.0.0.1 --port "$PORT" --max-concurrent 4 >"$LOG" 2>&1 &
 TORCHRUN_SHELL=$!
@@ -46,7 +46,7 @@ for i in $(seq 1 30); do
 done
 
 sleep 5
-REMAINING=$(pgrep -f "minillm.cli serve" | wc -l)
+REMAINING=$(pgrep -f "minivllm.cli serve" | wc -l)
 echo "=== 残留 worker 进程数: $REMAINING ==="
 
 echo "=== 退出相关日志 ==="

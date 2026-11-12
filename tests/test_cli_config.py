@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from minillm.cli import build_parser
-from minillm.launcher import OPTIONS, ServeConfig
+from minivllm.cli import build_parser
+from minivllm.launcher import OPTIONS, ServeConfig
 
 ROOT = Path(__file__).resolve().parents[1]
 
