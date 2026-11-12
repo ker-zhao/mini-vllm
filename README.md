@@ -92,7 +92,7 @@ mypy .
 pre-commit run --all-files  # required before committing
 ```
 
-See [`docs/guide.md`](docs/guide.md) for API semantics, tensor parallelism, deployment, troubleshooting, and a guided reading path through the source. Development conventions live in [`CLAUDE.md`](CLAUDE.md) and [`AGENTS.md`](AGENTS.md).
+See [`docs/guide.md`](docs/guide.md) for a guided reading path through the source, Triton kernels, tensor parallelism, and API details. Development conventions live in [`CLAUDE.md`](CLAUDE.md) and [`AGENTS.md`](AGENTS.md).
 
 ## License
 

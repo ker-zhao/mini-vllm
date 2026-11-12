@@ -1,6 +1,6 @@
 # Dockerfile for Mini-VLLM Inference Server
 #
-# NOTE: Docker 部署当前「未维护、暂不可用」（见 docs/guide.md 的 Deployment 章节）：
+# NOTE: Docker 部署当前「未维护、暂不可用」：
 # 基础镜像与构建流程有改动但未完成完整的构建验证。
 #
 # 基础镜像选择：项目要求 Python >= 3.12（pyproject.toml），而 Ubuntu 22.04 的
