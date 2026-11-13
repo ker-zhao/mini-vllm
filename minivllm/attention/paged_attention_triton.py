@@ -709,10 +709,10 @@ def paged_attention_triton(
     支持 decode 和 prefill 两种模式。
 
     统一架构：
-    1. 先统一写入 KV cache（decode 用 Triton，prefill 用 naive）
+    1. 先统一用 Triton 写入 KV cache
     2. 再根据模式选择 attention 计算路径
        - Decode: 使用 Triton decode kernel
-       - Prefill: 回退到 naive 实现（不再重复写入）
+       - Prefill: 使用 Triton prefill kernel
 
     GQA 的 head 分组由 kernel 从张量形状自行推出（``num_heads // num_kv_heads``），
     因此这里不需要额外的 ``num_kv_groups`` 参数。

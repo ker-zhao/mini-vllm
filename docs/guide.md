@@ -1,6 +1,44 @@
 # Mini-VLLM Guide
 
-Everything beyond the README: a guided path through the source, Triton kernels, tensor parallelism, and API details.
+Everything beyond the README: local setup, a guided path through the source, Triton kernels, tensor parallelism, and API details.
+
+## Local setup
+
+```bash
+git clone https://github.com/ker-zhao/mini-vllm.git
+cd mini-vllm
+uv venv && source .venv/bin/activate
+uv pip install -e ".[dev,test,server]"
+```
+
+Download a model and start the server:
+
+```bash
+hf download Qwen/Qwen-1.8B --local-dir ~/models/Qwen-1.8B
+mini-vllm serve --model ~/models/Qwen-1.8B
+```
+
+The server listens on `http://localhost:8000` by default. Check readiness with
+`curl http://localhost:8000/health`; interactive API docs are at `/docs`.
+
+### CLI options
+
+| Flag | Default | Description |
+|---|---|---|
+| `--model` | required | Local model directory |
+| `--host` | `0.0.0.0` | Listen address |
+| `--port` | `8000` | Listen port |
+| `--device` | `cuda` | `cuda`, `cuda:N`, or `cpu` |
+| `--max-concurrent` | `8` | Maximum concurrent sequences |
+| `--max-model-len` | `2048` | Per-request context limit |
+| `--max-batch-tokens` | `2048` | Per-step token budget |
+| `--scheduling-policy` | `fcfs` | `fcfs` or `priority` |
+| `--disable-cors` | `False` | Disable CORS |
+| `--tensor-parallel-size` | `1` | TP degree; `--tp-size` is an alias. Values > 1 relaunch under `torchrun`. |
+| `--tp-backend` | `auto` | `auto`, `nccl`, or `gloo` |
+| `--reload` | `False` | Dev hot reload (incompatible with TP > 1) |
+
+Every option also has a `MINIVLLM_*` environment variable; see `.env.example`.
 
 ## Reading the source
 

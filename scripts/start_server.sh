@@ -38,7 +38,7 @@ fi
 if ! python -c "import fastapi" 2>/dev/null; then
     echo -e "${RED}错误: 未安装服务器依赖${NC}"
     echo -e "${YELLOW}请运行:${NC}"
-    echo -e "  pip install -e \".[server]\""
+    echo -e "  uv pip install -e \".[server]\""
     exit 1
 fi
 

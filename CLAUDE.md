@@ -111,7 +111,7 @@ python -m minivllm.server
 
 1. 复制环境配置文件：`cp .env.example .env.local`
 2. 修改 `.env.local` 中的模型路径等参数
-3. 在 VS Code 中按 F5 选择 "调试 Mini-VLLM 服务器"（配置位于 `.vscode/launch.json`，通过 `.env.local` 管理环境变量，支持断点调试和变量监视）
+3. 在 VS Code 中按 F5 选择 "调试 Mini-VLLM 服务器"（配置位于本地的 `.vscode/launch.json`，未入库；通过 `.env.local` 管理环境变量，支持断点调试和变量监视）
 
 注意 `.env.local` 由 IDE 的 `envFile` 注入，代码里不读 dotenv；终端里要自己
 `set -a; source .env.local; set +a`。
@@ -242,7 +242,7 @@ MODELS: dict[str, tuple[type[BaseModel], type]] = {
 
 ## 参考资料
 
-**vLLM 源码**：本地已克隆 vLLM，位于 `/home/ker/code/vllm`。
+**vLLM 源码**：本地已克隆 vLLM（路径按你的环境）。
 需要参考时，直接读取本地代码，无需联网搜索或下载。
 
 ## 注意事项
