@@ -19,7 +19,7 @@ pre-commit run --all-files
 mini-vllm serve --model /path/to/model --device cuda
 ```
 
-Do not run slow model tests in parallel; they may load multi-gigabyte checkpoints. Use `scripts/start_server.sh` or the Docker files for deployment checks.
+Do not run slow model tests in parallel; they may load multi-gigabyte checkpoints. Use `scripts/start_server.sh` for deployment checks.
 
 ## Coding Style & Naming Conventions
 
