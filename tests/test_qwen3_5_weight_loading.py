@@ -4,10 +4,13 @@ Qwen3.5 权重加载测试
 验证通过统一的 load_model() 接口加载模型的正确性
 """
 
+import pytest
 import torch
 
 from minivllm.config import Qwen3_5Config
 from tests.helpers import generate_tokens
+
+pytestmark = pytest.mark.slow
 
 
 def test_model_path_exists(qwen35_model_path):

@@ -44,10 +44,10 @@ def test_env_names_are_documented():
 
 
 def test_cli_flags_are_documented():
-    """README 的参数表必须列出所有 CLI 旗标"""
-    readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    missing = [option.flag for option in OPTIONS if option.flag not in readme]
-    assert not missing, f"README 参数表缺少: {missing}"
+    """docs/guide.md 的参数表必须列出所有 CLI 旗标"""
+    guide = (ROOT / "docs" / "guide.md").read_text(encoding="utf-8")
+    missing = [option.flag for option in OPTIONS if option.flag not in guide]
+    assert not missing, f"docs/guide.md 参数表缺少: {missing}"
 
 
 @pytest.mark.parametrize("option", OPTIONS, ids=lambda option: option.dest)

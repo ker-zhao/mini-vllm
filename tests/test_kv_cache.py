@@ -12,7 +12,10 @@ PagedAttention 的对照测试在 `tests/test_qwen1_paged_attention.py`（Qwen1 
 import pytest
 import torch
 
-pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA not available")
+pytestmark = [
+    pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA not available"),
+    pytest.mark.slow,
+]
 
 
 @pytest.fixture(scope="module")
