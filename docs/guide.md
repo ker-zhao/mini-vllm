@@ -83,6 +83,12 @@ Read the core files in this order:
   set_triton_ops(False)  # None restores the environment-variable behavior
   ```
 
+## Performance profiling
+
+- `benchmarks/compare_offline.py` — reproducible end-to-end offline throughput comparison against vLLM.
+- `benchmarks/profile_offline.py` — per-step breakdown (pure decode / mixed / prefill), optional `torch.profiler` kernel attribution and greedy-token dumps.
+- `docs/benchmark-qwen1.md` — methodology, current numbers, and the implemented optimizations.
+
 ## Tensor Parallelism
 
 ```bash

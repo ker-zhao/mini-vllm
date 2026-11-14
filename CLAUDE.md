@@ -146,7 +146,7 @@ python -m minivllm.server
    - `paged_attention_naive.py`：PyTorch 参考实现（可读性优先，CPU 可跑）
    - `paged_attention_triton.py`：Triton 优化内核（prefill/decode）
 7. **triton_ops/** - 模型无关的标准 Triton 算子（纯推理，仅前向）
-   - `rms_norm.py`、`rope.py`、`swiglu.py`：对应 `layers/` 中的 torch 参考实现（`rms_norm.py`、`mlp.py` 的 SwiGLU、`rotary_embedding.py` 的 RoPE）
+   - `rms_norm.py`、`rope.py`、`swiglu.py`：对应 `layers/` 中的 torch 参考实现（`rms_norm.py`、`mlp.py` 的 SwiGLU、`rotary_embedding.py` 的 RoPE）；`rms_norm.py` 还提供 `fused_add_rms_norm`（残差 add + RMSNorm），Qwen1 paged 路径使用
    - `switch.py`：`use_triton_ops()` 启用开关，由 `MINIVLLM_USE_TRITON_OPS` 控制
    - 与 `attention/` 的分工：这里放通用算子，`attention/` 放 PagedAttention 专用内核
 8. **sequence.py + sampler.py** - Request/Sequence 状态管理与采样策略（Greedy, Temperature, Top-K, Top-P）
@@ -201,6 +201,12 @@ MODELS: dict[str, tuple[type[BaseModel], type]] = {
 - 使用 `BlockManager` / `BlockTable` 跟踪每个序列的物理 block 分配
 - prefill 阶段：填充初始 prompt 的 KV cache
 - decode 阶段：逐 token 生成，复用已缓存的 KV
+
+**Paged 前向的性能不变量**：
+- position_ids 每步只算一次；paged RoPE 不做逐层 `.item()` 越界检查，范围由 `Engine` 的 `max_model_len <= max_position_embeddings` 检查保证
+- Qwen1 paged 路径只对每序列最后一个 token 做 `lm_head`，并用 `fused_add_rms_norm` 融合残差 add 与 RMSNorm
+- Triton kernel 的循环上界保持运行时值，不要改回 `tl.constexpr`；否则会随上下文长度产生新的编译变体
+- 混合批按 scheduler 的 decode-first 顺序，分别调用 decode/prefill kernel；`paged_attention_triton` 的 `decode_query_count` / `max_prefill_query_len` 由 `ModelRunner` 提供
 
 **模型加载器架构**：
 - `DefaultModelLoader` 自动处理分片权重（model-*.safetensors）

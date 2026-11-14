@@ -77,10 +77,12 @@ Qwen3.5 currently supports fewer features: single-GPU inference with a standard 
 
 | Engine | Run 1 | Run 2 | Run 3 | Output throughput (median) |
 |---|---:|---:|---:|---:|
-| Mini-vLLM 0.1.0 | 23.60 s | 19.13 s | 19.04 s | **251.13 tok/s** |
-| vLLM 0.23.0 | 10.81 s | 10.84 s | 10.87 s | **443.10 tok/s** |
+| Mini-vLLM 0.1.0 (optimized) | 12.19 s | 11.91 s | 12.05 s | **398.7 tok/s** |
+| vLLM 0.23.0 | 11.37 s | 11.41 s | 11.52 s | **420.9 tok/s** |
 
-In this single-machine run, vLLM was about **1.76×** faster. Reproduce with [`benchmarks/compare_offline.py`](benchmarks/compare_offline.py); full measurement notes are in [`docs/benchmark-qwen1.md`](docs/benchmark-qwen1.md).
+In this single-machine run, vLLM was about **1.06×** faster; Mini-VLLM reached about **95%** of vLLM. Before the host-synchronization and kernel optimizations, Mini-VLLM measured 251.13 tok/s on the same workload.
+
+Reproduce end-to-end with [`benchmarks/compare_offline.py`](benchmarks/compare_offline.py), inspect per-step timings with [`benchmarks/profile_offline.py`](benchmarks/profile_offline.py), and see [`docs/benchmark-qwen1.md`](docs/benchmark-qwen1.md) for full measurement notes.
 
 ## Development
 
