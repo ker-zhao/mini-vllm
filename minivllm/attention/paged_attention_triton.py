@@ -14,9 +14,7 @@ logger = logging.getLogger(__name__)
 
 
 @triton.jit
-def _binary_search_sequence(
-    cu_seqlens_ptr, token_idx: tl.int32, batch_size: tl.constexpr
-) -> tl.int32:
+def _binary_search_sequence(cu_seqlens_ptr, token_idx: tl.int32, batch_size) -> tl.int32:
     """
     在 cu_seqlens 中二分查找 token_idx 属于哪个序列。
 
@@ -42,7 +40,7 @@ def _binary_search_sequence(
     return seq_idx
 
 
-@triton.jit
+@triton.jit(do_not_specialize=["num_tokens", "batch_size", "stride_bt_batch"])
 def _write_kv_kernel(
     key_ptr,  # [num_tokens, num_kv_heads, head_dim]
     value_ptr,  # [num_tokens, num_kv_heads, head_dim]
@@ -51,11 +49,11 @@ def _write_kv_kernel(
     cu_seqlens_ptr,  # [batch_size + 1]
     context_lens_ptr,  # [batch_size]
     block_tables_ptr,  # [batch_size, max_num_blocks]
-    num_tokens: tl.constexpr,
+    num_tokens,
     num_kv_heads: tl.constexpr,
     head_dim: tl.constexpr,
     block_size: tl.constexpr,
-    batch_size: tl.constexpr,
+    batch_size,
     stride_key_token,
     stride_key_head,
     stride_value_token,
@@ -125,7 +123,7 @@ def _write_kv_kernel(
 # ============================================================================
 
 
-@triton.jit
+@triton.jit(do_not_specialize=["stride_bt_batch", "batch_offset"])
 def _paged_attention_decode_kernel(
     query_ptr,  # [num_tokens, num_heads, head_dim]
     key_cache_ptr,  # [num_blocks, block_size, num_kv_heads, head_dim]
@@ -147,7 +145,8 @@ def _paged_attention_decode_kernel(
     num_kv_heads: tl.constexpr,
     head_dim: tl.constexpr,
     block_size: tl.constexpr,
-    max_num_blocks: tl.constexpr,
+    include_current: tl.constexpr,
+    batch_offset,
 ):
     """
     Paged Attention Decode Kernel (针对单个 query token).
@@ -157,17 +156,20 @@ def _paged_attention_decode_kernel(
 
     Grid: (batch_size, num_heads)
     """
-    batch_idx = tl.program_id(0)
+    batch_idx = tl.program_id(0) + batch_offset
     head_idx = tl.program_id(1)
 
     # 计算 KV head index (for GQA)
     num_kv_groups = num_heads // num_kv_heads
     kv_head_idx = head_idx // num_kv_groups
 
-    # 读取 context length（包括刚写入的新 token）
+    # 读取 context length。生产路径传入写入前的长度，这里补上刚写入的新 token；
+    # 直接调用底层 wrapper 的测试可以传写入后的长度。
     context_len = tl.load(context_lens_ptr + batch_idx)
+    if not include_current:
+        context_len = context_len + 1
 
-    # token_idx = batch_idx (decode 时每个 batch 只有 1 个 token)
+    # decode 时每个序列只有 1 个 query token，token 下标等于序列下标
     token_idx = batch_idx
 
     # 读取 query
@@ -183,8 +185,9 @@ def _paged_attention_decode_kernel(
     # 用于索引 KV cache 的偏移（一次读取整个 block）
     offs_n = tl.arange(0, block_size)  # [block_size]
 
-    # 遍历所有逻辑块（只有一层循环）
-    for block_idx in range(max_num_blocks):
+    # 只遍历实际需要的逻辑块；短序列不再陪跑同批最长序列的块数。
+    num_logical_blocks = tl.cdiv(context_len, block_size)
+    for block_idx in range(num_logical_blocks):
         # 读取 physical block id
         block_table_offs = batch_idx * stride_bt_batch + block_idx * stride_bt_block
         physical_block_id = tl.load(block_tables_ptr + block_table_offs)
@@ -267,7 +270,7 @@ def _paged_attention_decode_kernel(
 # ============================================================================
 
 
-@triton.jit
+@triton.jit(do_not_specialize=["stride_bt_batch", "batch_offset"])
 def _paged_attention_prefill_kernel(
     query_ptr,  # [num_tokens, num_heads, head_dim]
     key_cache_ptr,  # [num_blocks, block_size, num_kv_heads, head_dim]
@@ -291,7 +294,7 @@ def _paged_attention_prefill_kernel(
     head_dim: tl.constexpr,
     block_size: tl.constexpr,
     block_m: tl.constexpr,  # 每次处理的 query tokens 数量
-    max_num_blocks: tl.constexpr,
+    batch_offset,
 ):
     """
     Paged Attention Prefill Kernel (处理多个 query tokens).
@@ -307,7 +310,7 @@ def _paged_attention_prefill_kernel(
     Grid: (batch_size, num_heads, cdiv(max_seq_len, BLOCK_M))
     """
     # 获取当前 program 的索引
-    batch_idx = tl.program_id(0)  # 序列索引
+    batch_idx = tl.program_id(0) + batch_offset  # 序列索引
     head_idx = tl.program_id(1)  # head 索引
     block_m_idx = tl.program_id(2)  # query block 索引
 
@@ -322,8 +325,11 @@ def _paged_attention_prefill_kernel(
     context_len = tl.load(context_lens_ptr + batch_idx)  # 写入前的长度
     total_len = context_len + seq_len  # 写入后的总长度
 
-    # 计算当前 block 的 query token 范围
+    # 计算当前 block 的 query token 范围。grid 的 z 维按同批最长 prompt
+    # 分配，短序列的尾部 query block 直接退出，避免空读 KV。
     query_block_start = block_m_idx * block_m
+    if query_block_start >= seq_len:
+        return
     offs_m = query_block_start + tl.arange(0, block_m)  # 在序列内的相对位置
     offs_d = tl.arange(0, head_dim)
 
@@ -348,23 +354,23 @@ def _paged_attention_prefill_kernel(
     l_i = tl.zeros([block_m], dtype=tl.float32)  # sum of exp(score - max)
     acc = tl.zeros([block_m, head_dim], dtype=tl.float32)  # accumulated output
 
-    # 计算需要处理多少个逻辑块
-    num_logical_blocks = tl.cdiv(total_len, block_size)
+    # Causal attention 只需要看到当前 query tile 的最后一个位置之前的 KV。
+    # 对靠前的 query block 提前结束，避免读完整段 prompt 的 KV。
+    query_block_end = tl.minimum(query_block_start + block_m, seq_len)
+    kv_needed = tl.minimum(total_len, context_len + query_block_end)
+    num_logical_blocks = tl.cdiv(kv_needed, block_size)
 
     # 用于索引 KV cache 的偏移
     offs_n = tl.arange(0, block_size)  # [block_size]
 
-    # 遍历所有逻辑块
-    for logical_block_idx in range(max_num_blocks):
-        # 当前逻辑块是否有效（使用条件而不是 break）
-        block_is_valid = logical_block_idx < num_logical_blocks
-
+    # 遍历实际需要的逻辑块
+    for logical_block_idx in range(num_logical_blocks):
         # 读取物理块 ID
         block_table_offs = batch_idx * stride_bt_batch + logical_block_idx * stride_bt_block
         physical_block_id = tl.load(block_tables_ptr + block_table_offs)
 
-        # 判断是否需要处理这个块：物理块有效且逻辑块有效
-        should_process = (physical_block_id >= 0) & block_is_valid
+        # 物理块有效才处理
+        should_process = physical_block_id >= 0
 
         # 当 should_process 为 False 时，将 physical_block_id 设为 0 避免非法访问
         # 反正后续会被 mask 掉
@@ -529,6 +535,11 @@ def paged_attention_decode_triton(
     context_lens: torch.Tensor,
     block_size: int,
     scale: float,
+    *,
+    include_current: bool = True,
+    num_seqs: int | None = None,
+    batch_offset: int = 0,
+    out: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """
     Decode 阶段的 paged attention（每个序列只有 1 个 query token）。
@@ -542,29 +553,31 @@ def paged_attention_decode_triton(
         key_cache: 物理 key cache, shape [num_blocks, block_size, num_kv_heads, head_dim]
         value_cache: 物理 value cache, shape [num_blocks, block_size, num_kv_heads, head_dim]
         block_tables: Block 映射表, shape [batch_size, max_num_blocks]
-        context_lens: 每个序列的上下文长度（包括当前 token）, shape [batch_size]
+        context_lens: 每个序列的上下文长度；默认包括当前 token，
+            ``include_current=False`` 时表示写入前的长度
         block_size: 每个 block 的 token 数
         scale: Attention scale factor (通常是 1/sqrt(head_dim))
+        include_current: ``context_lens`` 是否已包含当前 token；为 ``False`` 时
+            kernel 内部加 1
 
     Returns:
         Attention output, shape [batch_size, num_heads, head_dim]
     """
-    batch_size, num_heads, head_dim = query.shape
+    num_tokens, num_heads, head_dim = query.shape
     num_kv_heads = key_cache.shape[2]
-    max_num_blocks = block_tables.shape[1]
+    num_seqs = int(num_tokens) if num_seqs is None else int(num_seqs)
+    batch_offset = int(batch_offset)
 
     # 确保所有形状参数都是 Python int（Triton constexpr 需要）
-    batch_size = int(batch_size)
     num_heads = int(num_heads)
     num_kv_heads = int(num_kv_heads)
     head_dim = int(head_dim)
-    max_num_blocks = int(max_num_blocks)
 
-    # 分配输出
-    output = torch.empty_like(query)
+    # 分配输出（混合批复用整块 output，靠 batch_offset 定位）
+    output = torch.empty_like(query) if out is None else out
 
     # 调用 decode kernel（每次处理整个 block）
-    grid = (batch_size, num_heads)
+    grid = (num_seqs, num_heads)
 
     _paged_attention_decode_kernel[grid](
         query,
@@ -587,7 +600,8 @@ def paged_attention_decode_triton(
         num_kv_heads=num_kv_heads,
         head_dim=head_dim,
         block_size=block_size,
-        max_num_blocks=max_num_blocks,
+        include_current=include_current,
+        batch_offset=batch_offset,
     )
 
     return output
@@ -602,6 +616,11 @@ def paged_attention_prefill_triton(
     cu_seqlens: torch.Tensor,
     block_size: int,
     scale: float,
+    *,
+    num_seqs: int | None = None,
+    batch_offset: int = 0,
+    max_query_len: int | None = None,
+    out: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """
     Prefill 阶段的 paged attention（每个序列有多个 query tokens）。
@@ -628,14 +647,13 @@ def paged_attention_prefill_triton(
     """
     num_tokens, num_heads, head_dim = query.shape
     num_kv_heads = key_cache.shape[2]
-    max_num_blocks = block_tables.shape[1]
-    batch_size = block_tables.shape[0]
+    batch_size = block_tables.shape[0] if num_seqs is None else int(num_seqs)
+    batch_offset = int(batch_offset)
 
     # 确保所有形状参数都是 Python int（Triton constexpr 需要）
     num_heads = int(num_heads)
     num_kv_heads = int(num_kv_heads)
     head_dim = int(head_dim)
-    max_num_blocks = int(max_num_blocks)
     batch_size = int(batch_size)
 
     # 确保 cu_seqlens 和 context_lens 是 int32 类型
@@ -644,18 +662,22 @@ def paged_attention_prefill_triton(
     if context_lens.dtype != torch.int32:
         context_lens = context_lens.to(torch.int32)
 
-    # 计算最大序列长度（用于确定 grid 大小）
-    max_seq_len = 0
-    for i in range(batch_size):
-        seq_len = int(cu_seqlens[i + 1].item() - cu_seqlens[i].item())
-        max_seq_len = max(max_seq_len, seq_len)
+    # 计算最大序列长度（用于确定 grid 大小）。生产路径由 ModelRunner 传
+    # max_query_len，避免每层每序列都做一次 `.item()` 同步。
+    if max_query_len is None:
+        max_seq_len = 0
+        for i in range(batch_offset, batch_offset + batch_size):
+            seq_len = int(cu_seqlens[i + 1].item() - cu_seqlens[i].item())
+            max_seq_len = max(max_seq_len, seq_len)
+    else:
+        max_seq_len = int(max_query_len)
 
     # 选择 block 大小（降低以避免 shared memory 超限）
     # 硬件限制: 101376 bytes, 需要为 Q/K/V 和中间结果预留空间
     block_m = 32
 
-    # 分配输出
-    output = torch.empty_like(query)
+    # 分配输出（混合批复用整块 output，靠 batch_offset 定位）
+    output = torch.empty_like(query) if out is None else out
 
     # 调用 prefill kernel
     # Grid: (batch_size, num_heads, cdiv(max_seq_len, BLOCK_M))
@@ -684,7 +706,7 @@ def paged_attention_prefill_triton(
         head_dim=head_dim,
         block_size=block_size,
         block_m=block_m,
-        max_num_blocks=max_num_blocks,
+        batch_offset=batch_offset,
     )
 
     return output
@@ -701,6 +723,10 @@ def paged_attention_triton(
     cu_seqlens: torch.Tensor,
     block_size: int,
     scale: float,
+    *,
+    decode_query_count: int | None = None,
+    max_prefill_query_len: int | None = None,
+    out: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """
     Triton kernel 实现的 Paged Attention.
@@ -728,6 +754,11 @@ def paged_attention_triton(
         cu_seqlens: 累积序列长度, shape [batch_size + 1]
         block_size: 每个 block 的 token 数
         scale: Attention scale factor (通常是 1/sqrt(head_dim))
+        decode_query_count: 混合批中前多少个序列是 decode（scheduler 保证
+            decode 在前）。为 None 时按 ``num_tokens == batch_size`` 推断。
+        max_prefill_query_len: prefill 段中最长的 query 长度，用于决定 grid z；
+            为 None 时由 prefill wrapper 逐序列读取。
+        out: 可选输出缓冲区；混合批复用同一个张量，避免 concat。
 
     Returns:
         Attention output, shape [num_tokens, num_heads, head_dim]
@@ -735,38 +766,41 @@ def paged_attention_triton(
     num_tokens, num_heads, head_dim = query.shape
     batch_size = block_tables.shape[0]
 
-    # 检测是 decode 还是 prefill
-    # Decode: 每个 batch 只有 1 个 token
-    # Prefill: 可能有多个 tokens
-    is_decode = num_tokens == batch_size
+    if decode_query_count is None:
+        # 旧行为：整批都是 decode，或整批都是 prefill。
+        decode_query_count = num_tokens if num_tokens == batch_size else 0
+    decode_query_count = min(max(int(decode_query_count), 0), batch_size)
+    prefill_query_count = batch_size - decode_query_count
 
     # ========================================================================
-    # 第一步：统一写入 KV cache（外层统一处理）
+    # 第一步：统一写入 KV cache（整个 batch 只写一次）
     # ========================================================================
-    # 统一都用triton版本的
     write_kv_to_cache_triton(
         key, value, key_cache, value_cache, block_tables, context_lens, cu_seqlens, block_size
     )
 
     # ========================================================================
-    # 第二步：计算 attention（cache 已写入，只做计算）
+    # 第二步：decode / prefill 分别调用对应 kernel
     # ========================================================================
-    if is_decode:
-        # Decode 路径：使用 Triton decode kernel
-        # context_lens + 1 因为我们刚写入了新 token
-        output = paged_attention_decode_triton(
+    output = torch.empty_like(query) if out is None else out
+
+    if decode_query_count:
+        # 这里传写入前的长度，kernel 内部补上刚写入的新 token。
+        paged_attention_decode_triton(
             query,
             key_cache,
             value_cache,
             block_tables,
-            context_lens + 1,
+            context_lens,
             block_size,
             scale,
+            include_current=False,
+            num_seqs=decode_query_count,
+            batch_offset=0,
+            out=output,
         )
-    else:
-        # Prefill 路径：使用 Triton prefill kernel
-        # 注意：context_lens 还是写入前的长度，kernel 内部会处理
-        output = paged_attention_prefill_triton(
+    if prefill_query_count:
+        paged_attention_prefill_triton(
             query,
             key_cache,
             value_cache,
@@ -775,6 +809,10 @@ def paged_attention_triton(
             cu_seqlens,
             block_size,
             scale,
+            num_seqs=prefill_query_count,
+            batch_offset=decode_query_count,
+            max_query_len=max_prefill_query_len,
+            out=output,
         )
 
     return output

@@ -503,3 +503,70 @@ class TestPagedAttentionTritonPrefill:
         # 使用更宽松的精度要求（Triton kernel 有浮点数误差）
         # TODO: 当前 prefill kernel 在有 context 的情况下误差较大，需要进一步调试
         torch.testing.assert_close(output_triton, output_naive, rtol=3e-3, atol=3e-3)
+
+
+class TestMixedDecodePrefill:
+    """混合批：decode 段和 prefill 段必须分别走对应 kernel."""
+
+    def test_mixed_batch_matches_naive(self):
+        device = "cuda"
+        batch_size = 4
+        num_heads = 8
+        num_kv_heads = 4
+        head_dim = 64
+        block_size = 16
+
+        decode_contexts = [20, 5]
+        prefill_lengths = [10, 3]
+        decode_tokens = len(decode_contexts)
+        num_tokens = decode_tokens + sum(prefill_lengths)
+
+        query = torch.randn(num_tokens, num_heads, head_dim, device=device)
+        key = torch.randn(num_tokens, num_kv_heads, head_dim, device=device)
+        value = torch.randn(num_tokens, num_kv_heads, head_dim, device=device)
+
+        key_cache = torch.randn(6, block_size, num_kv_heads, head_dim, device=device)
+        value_cache = torch.randn(6, block_size, num_kv_heads, head_dim, device=device)
+
+        block_tables = torch.tensor(
+            [[0, 1], [2, -1], [3, -1], [4, -1]],
+            dtype=torch.int32,
+            device=device,
+        )
+        context_lens = torch.tensor(
+            [*decode_contexts, *([0] * len(prefill_lengths))],
+            dtype=torch.int32,
+            device=device,
+        )
+        cu_seqlens = make_cu_seqlens(batch_size, [1, 1, *prefill_lengths], device)
+        scale = 1.0 / (head_dim**0.5)
+
+        output_triton = paged_attention_triton(
+            query,
+            key,
+            value,
+            key_cache.clone(),
+            value_cache.clone(),
+            block_tables,
+            context_lens,
+            cu_seqlens,
+            block_size,
+            scale,
+            decode_query_count=decode_tokens,
+            max_prefill_query_len=max(prefill_lengths),
+        )
+        output_naive = paged_attention_naive(
+            query,
+            key,
+            value,
+            key_cache.clone(),
+            value_cache.clone(),
+            block_tables,
+            context_lens,
+            cu_seqlens,
+            block_size,
+            scale,
+        )
+
+        assert not torch.isnan(output_triton).any()
+        torch.testing.assert_close(output_triton, output_naive, rtol=3e-3, atol=3e-3)
