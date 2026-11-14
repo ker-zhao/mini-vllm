@@ -43,7 +43,7 @@ def build_parser() -> argparse.ArgumentParser:
     """构造命令行解析器（单独抽出来便于测试直接断言子进程 argv）"""
     parser = argparse.ArgumentParser(
         prog="mini-vllm",
-        description="Mini-VLLM - 高性能推理引擎",
+        description="Mini-vLLM - 高性能推理引擎",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
 

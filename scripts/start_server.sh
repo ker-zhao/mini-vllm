@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# Mini-VLLM 服务器启动脚本示例
+# Mini-vLLM 服务器启动脚本示例
 
 # 设置变量
 MODEL_PATH="${MODEL_PATH:-/path/to/model}"
@@ -16,7 +16,7 @@ RED='\033[0;31m'
 NC='\033[0m' # No Color
 
 echo -e "${GREEN}======================================${NC}"
-echo -e "${GREEN}  Mini-VLLM 服务器启动${NC}"
+echo -e "${GREEN}  Mini-vLLM 服务器启动${NC}"
 echo -e "${GREEN}======================================${NC}"
 echo ""
 echo -e "${YELLOW}配置:${NC}"

@@ -1,4 +1,4 @@
-"""HTTP server for Mini-VLLM inference."""
+"""HTTP server for Mini-vLLM inference."""
 
 from minivllm.server.app import create_app
 

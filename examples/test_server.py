@@ -1,5 +1,5 @@
 """
-测试 Mini-VLLM HTTP 服务器
+测试 Mini-vLLM HTTP 服务器
 
 确保服务器正在运行：
     mini-vllm serve --model /path/to/model --port 8000
@@ -106,7 +106,7 @@ def test_models_list():
 def main():
     """运行所有测试"""
     print("=" * 60)
-    print("Mini-VLLM API 测试")
+    print("Mini-vLLM API 测试")
     print("=" * 60)
     print("\n确保服务器正在运行:")
     print("  mini-vllm serve --model /path/to/model --port 8000\n")

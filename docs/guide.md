@@ -1,4 +1,4 @@
-# Mini-VLLM Guide
+# Mini-vLLM Guide
 
 Everything beyond the README: local setup, a guided path through the source, Triton kernels, tensor parallelism, and API details.
 

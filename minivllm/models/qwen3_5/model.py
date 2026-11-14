@@ -146,7 +146,7 @@ class Qwen3_5ForCausalLM(BaseModel):
         self._build_weight_mapping()
 
     def _build_weight_mapping(self) -> None:
-        """构建 HuggingFace 到 Mini-VLLM 的权重映射"""
+        """构建 HuggingFace 到 Mini-vLLM 的权重映射"""
         from .loader import create_layer_mapping, create_weight_mapping
 
         self._weight_mapping = create_weight_mapping()
@@ -159,13 +159,13 @@ class Qwen3_5ForCausalLM(BaseModel):
 
     def _map_weight_name(self, hf_name: str) -> str | None:
         """
-        HuggingFace 权重名 → Mini-VLLM 参数名
+        HuggingFace 权重名 → Mini-vLLM 参数名
 
         Args:
             hf_name: HuggingFace 权重名称
 
         Returns:
-            Mini-VLLM 参数名，如果不需要该权重则返回 None
+            Mini-vLLM 参数名，如果不需要该权重则返回 None
         """
         # 使用预构建的映射
         return self._weight_mapping.get(hf_name, None)

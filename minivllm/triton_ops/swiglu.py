@@ -2,7 +2,7 @@
 
 与 ``minivllm.layers.mlp.SwiGLU_MLP`` 中的 ``act_fn(gate) * up`` 数值等价。
 
-注意参数顺序：Mini-VLLM 的 MLP 用 ``act(gate_proj(x)) * up_proj(x)``，
+注意参数顺序：Mini-vLLM 的 MLP 用 ``act(gate_proj(x)) * up_proj(x)``，
 因此第二个参数是 **up 分支**（不是通常 GLU 记法里的 "value"）。
 """
 

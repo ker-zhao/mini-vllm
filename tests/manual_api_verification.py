@@ -276,7 +276,7 @@ def print_summary(results):
 def main():
     """主函数"""
     print("\n" + "=" * 70)
-    print("Mini-VLLM API 一致性手动验证")
+    print("Mini-vLLM API 一致性手动验证")
     print("=" * 70 + "\n")
 
     # 1. 检查服务器

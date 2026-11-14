@@ -51,7 +51,7 @@ def report(title: str, elapsed: float, total_tokens: int, num_requests: int) -> 
 
 def run_benchmark() -> None:
     print("=" * 70)
-    print("Mini-VLLM Continuous Batching 性能基准")
+    print("Mini-vLLM Continuous Batching 性能基准")
     print("=" * 70)
 
     model_path = (

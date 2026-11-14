@@ -1,7 +1,7 @@
 """
 Qwen3.5 输出对比测试
 
-验证 Mini-VLLM 实现与 HuggingFace 官方实现的输出是否一致
+验证 Mini-vLLM 实现与 HuggingFace 官方实现的输出是否一致
 """
 
 import pytest
@@ -14,7 +14,7 @@ def logits_tolerances(model, ref_logits) -> tuple[float, float]:
     按模型 dtype 返回 (max 容差, mean 容差)，并以参考 logits 的尺度归一。
 
     HF 参考实现固定以 fp32 加载，因此两边 dtype 不必相同；容差取决于
-    Mini-VLLM 侧的精度，实测相对误差（Qwen3.5-0.8B）：
+    Mini-vLLM 侧的精度，实测相对误差（Qwen3.5-0.8B）：
 
         fp32: max ~2e-6, mean ~2e-7
         fp16: max ~3e-3, mean ~2e-4
@@ -57,7 +57,7 @@ def hf_model(qwen35_model_path):
 
 @pytest.fixture(scope="module")
 def mini_model(qwen35_model):
-    """使用共享的 Mini-VLLM 模型"""
+    """使用共享的 Mini-vLLM 模型"""
     return qwen35_model
 
 
@@ -250,7 +250,7 @@ def test_batch_consistency(hf_model, mini_model, tokenizer):
         hf_output = hf_model(input_ids, attention_mask=attention_mask)
         hf_logits = hf_output.logits
 
-        # Mini-VLLM（暂时不支持 attention_mask，使用单个处理）
+        # Mini-vLLM（暂时不支持 attention_mask，使用单个处理）
         device = next(mini_model.parameters()).device
         mini_logits_list = []
         for i in range(len(texts)):
