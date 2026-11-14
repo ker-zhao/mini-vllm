@@ -5,6 +5,8 @@ from minivllm.config import ModelConfig
 from minivllm.layers.mlp import SwiGLU_MLP
 from minivllm.layers.rms_norm import RMSNorm
 from minivllm.models.qwen.attention import QwenAttention
+from minivllm.triton_ops import fused_add_rms_norm
+from minivllm.triton_ops.switch import use_triton_ops
 
 
 class QwenDecoderLayer(nn.Module):
@@ -40,6 +42,63 @@ class QwenDecoderLayer(nn.Module):
         self.input_layernorm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.post_attention_layernorm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
 
+    @staticmethod
+    def _add_rms_norm(
+        x: torch.Tensor, residual: torch.Tensor, norm: RMSNorm
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """``residual += x`` 后做 RMSNorm；Triton 可用时融合成单 kernel。"""
+        if use_triton_ops() and x.is_cuda:
+            return fused_add_rms_norm(x, residual, norm.weight, norm.eps)
+        added = x + residual
+        return norm(added), added
+
+    def forward_paged_fused(
+        self,
+        hidden_states: torch.Tensor,
+        residual: torch.Tensor | None,
+        *,
+        past_key_value: tuple[torch.Tensor, torch.Tensor],
+        block_tables: torch.Tensor,
+        context_lens: torch.Tensor,
+        cu_seqlens: torch.Tensor,
+        position_ids: torch.Tensor | None,
+        decode_query_count: int | None,
+        max_prefill_query_len: int | None,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Paged 路径的融合残差版本，返回 ``(MLP 输出, 待加残差)``。
+
+        下一层的 input_layernorm 会把 ``MLP 输出 + residual`` 再融合成
+        一个 add+RMSNorm kernel；模型最后一层之后由 ln_f 完成最后一次融合。
+        """
+        if residual is None:
+            residual = hidden_states
+            hidden_states = self.input_layernorm(hidden_states)
+        else:
+            hidden_states, residual = self._add_rms_norm(
+                hidden_states, residual, self.input_layernorm
+            )
+
+        key_cache, value_cache = past_key_value
+        attn_output, _ = self.self_attn(
+            hidden_states,
+            attention_mask=None,
+            past_key_value=None,
+            use_cache=False,
+            block_tables=block_tables,
+            context_lens=context_lens,
+            cu_seqlens=cu_seqlens,
+            key_cache=key_cache,
+            value_cache=value_cache,
+            position_ids=position_ids,
+            decode_query_count=decode_query_count,
+            max_prefill_query_len=max_prefill_query_len,
+        )
+
+        hidden_states, residual = self._add_rms_norm(
+            attn_output, residual, self.post_attention_layernorm
+        )
+        return self.mlp(hidden_states), residual
+
     def forward(
         self,
         hidden_states: torch.Tensor,
@@ -49,6 +108,9 @@ class QwenDecoderLayer(nn.Module):
         block_tables: torch.Tensor | None = None,
         context_lens: torch.Tensor | None = None,
         cu_seqlens: torch.Tensor | None = None,
+        position_ids: torch.Tensor | None = None,
+        decode_query_count: int | None = None,
+        max_prefill_query_len: int | None = None,
     ) -> tuple[torch.Tensor, tuple[torch.Tensor, torch.Tensor] | None]:
         """
         Args:
@@ -85,6 +147,9 @@ class QwenDecoderLayer(nn.Module):
                 cu_seqlens=cu_seqlens,
                 key_cache=key_cache,
                 value_cache=value_cache,
+                position_ids=position_ids,
+                decode_query_count=decode_query_count,
+                max_prefill_query_len=max_prefill_query_len,
             )
         else:
             # 传统方式

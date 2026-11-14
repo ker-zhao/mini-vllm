@@ -1,4 +1,5 @@
 from collections.abc import Generator
+from typing import cast
 
 import torch
 import torch.nn as nn
@@ -8,6 +9,7 @@ from minivllm.distributed.tp_layers import ParallelLMHead, VocabParallelEmbeddin
 from minivllm.layers.attention_utils import make_causal_mask
 from minivllm.layers.rms_norm import RMSNorm
 from minivllm.models.base_model import BaseModel, PastKeyValues
+from minivllm.models.qwen.attention import build_paged_position_ids
 from minivllm.models.qwen.decoder import QwenDecoderLayer
 from minivllm.utils import init_logger
 
@@ -51,6 +53,9 @@ class QWenLMHeadModel(BaseModel):
         block_tables: torch.Tensor | None = None,
         context_lens: torch.Tensor | None = None,
         cu_seqlens: torch.Tensor | None = None,
+        last_token_logits: bool = False,
+        decode_query_count: int | None = None,
+        max_prefill_query_len: int | None = None,
     ) -> tuple[torch.Tensor, list[tuple[torch.Tensor, torch.Tensor]] | None]:
         """
         完整的前向传播
@@ -63,9 +68,14 @@ class QWenLMHeadModel(BaseModel):
             block_tables: [batch_size, max_num_blocks] (paged attention)
             context_lens: [batch_size] (paged attention)
             cu_seqlens: [batch_size + 1] (paged attention, cumulative sequence lengths)
+            last_token_logits: 只对每条序列最后一个 token 做 lm_head（paged 路径），
+                避免为 prefill 的全部 token 生成完整词表 logits
+            decode_query_count: 混合批中前多少个序列是 decode（paged 路径）
+            max_prefill_query_len: prefill 段最长 query 长度，用于确定 grid
 
         Returns:
-            logits: [batch_size, seq_length, vocab_size] 或 [num_tokens, vocab_size]；
+            logits: [batch_size, seq_length, vocab_size]、[num_tokens, vocab_size] 或
+                [batch_size, vocab_size]（last_token_logits=True）；
                 张量并行下最后一维是本 rank 的分片（vocab_size / tp_size），
                 由 ModelRunner 负责 all-gather
             new_past_key_values: 更新后的 KV Cache (如果 use_cache=True)
@@ -73,10 +83,17 @@ class QWenLMHeadModel(BaseModel):
         device = input_ids.device
 
         # 检测输入形状
+        paged_position_ids = None
         if input_ids.dim() == 1:
             # Paged attention: [num_tokens]
             hidden_states = self.wte(input_ids)  # [num_tokens, hidden_size]
             causal_mask = None  # Paged attention 不使用 attention_mask
+            if cu_seqlens is not None and context_lens is not None:
+                # 每个 token 的绝对位置只算一次，避免每层重复构建并触发
+                # repeat_interleave 内部的隐式同步。
+                paged_position_ids = build_paged_position_ids(
+                    cu_seqlens, context_lens, input_ids.shape[0]
+                )
         else:
             # 传统方式: [batch_size, seq_length]
             batch_size, seq_length = input_ids.shape
@@ -104,38 +121,55 @@ class QWenLMHeadModel(BaseModel):
 
         # 5. 通过所有层（use_cache 只控制是否收集 cache，层内始终计算新的 cache）
         new_past_key_values: PastKeyValues = []
-        for layer_idx, layer in enumerate(self.layers):
-            layer_past = past_key_values[layer_idx] if past_key_values is not None else None
-
-            # 检测是否使用 Paged Attention
-            if block_tables is not None:
-                # Paged Attention 模式
-                hidden_states, new_layer_past = layer(
+        if block_tables is not None:
+            if context_lens is None or cu_seqlens is None:
+                raise ValueError("paged attention 需要 context_lens 与 cu_seqlens")
+            if use_cache:
+                raise ValueError("paged attention 不支持 use_cache=True")
+            # Paged 模式：把“残差 add + RMSNorm”融合成单个 kernel。
+            paged_residual = None
+            for layer_idx, layer in enumerate(self.layers):
+                layer = cast(QwenDecoderLayer, layer)
+                layer_past = past_key_values[layer_idx] if past_key_values is not None else None
+                if layer_past is None:
+                    raise RuntimeError(f"Layer {layer_idx} 缺少 paged KV cache")
+                hidden_states, paged_residual = layer.forward_paged_fused(
                     hidden_states,
-                    attention_mask=None,
+                    paged_residual,
                     past_key_value=layer_past,
-                    use_cache=False,
                     block_tables=block_tables,
                     context_lens=context_lens,
                     cu_seqlens=cu_seqlens,
+                    position_ids=paged_position_ids,
+                    decode_query_count=decode_query_count,
+                    max_prefill_query_len=max_prefill_query_len,
                 )
-            else:
-                # 传统模式
+            # 6. 最后一次残差 add 与 ln_f 融合
+            assert paged_residual is not None
+            hidden_states, _ = QwenDecoderLayer._add_rms_norm(
+                hidden_states, paged_residual, self.ln_f
+            )
+        else:
+            for layer_idx, layer in enumerate(self.layers):
+                layer_past = past_key_values[layer_idx] if past_key_values is not None else None
                 hidden_states, new_layer_past = layer(
                     hidden_states, causal_mask, layer_past, use_cache
                 )
+                if use_cache:
+                    if new_layer_past is None:
+                        raise RuntimeError(
+                            f"Layer {layer_idx} returned no KV cache with use_cache=True"
+                        )
+                    new_past_key_values.append(new_layer_past)
 
-            if use_cache:
-                if new_layer_past is None:
-                    raise RuntimeError(
-                        f"Layer {layer_idx} returned no KV cache with use_cache=True"
-                    )
-                new_past_key_values.append(new_layer_past)
+            # 6. 最后的 LayerNorm
+            hidden_states = self.ln_f(hidden_states)
 
-        # 6. 最后的 LayerNorm
-        hidden_states = self.ln_f(hidden_states)
-
-        # 7. LM head
+        # 7. LM head。paged 路径通常只需要每条序列最后一个 token 的 logits；
+        # prefill 时对全部 token 做 15 万维投影会浪费大量计算和显存。
+        if last_token_logits and cu_seqlens is not None and input_ids.dim() == 1:
+            last_token_rows = (cu_seqlens[1:] - 1).long()
+            hidden_states = hidden_states.index_select(0, last_token_rows)
         logits = self.lm_head(hidden_states)
 
         return logits, new_past_key_values if use_cache else None

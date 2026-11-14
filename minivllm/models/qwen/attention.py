@@ -10,6 +10,27 @@ from minivllm.triton_ops import apply_rope
 from minivllm.triton_ops.switch import use_triton_ops
 
 
+def build_paged_position_ids(
+    cu_seqlens: torch.Tensor, context_lens: torch.Tensor, num_tokens: int
+) -> torch.Tensor:
+    """构造 paged batch 中每个 token 的绝对位置。
+
+    每个 token 的位置 = 所属序列写入前的 context_len + 它在序列内的偏移。
+    ``output_size=num_tokens`` 很关键：不传时 ``repeat_interleave`` 会先对
+    repeats 求和并触发一次 GPU→CPU 同步。
+    """
+    seq_lens = (cu_seqlens[1:] - cu_seqlens[:-1]).long()
+    token_seq_starts = torch.repeat_interleave(
+        cu_seqlens[:-1].long(), seq_lens, output_size=num_tokens
+    )
+    token_context_lens = torch.repeat_interleave(
+        context_lens.long(), seq_lens, output_size=num_tokens
+    )
+    return token_context_lens + (
+        torch.arange(num_tokens, device=cu_seqlens.device) - token_seq_starts
+    )
+
+
 class QwenAttention(nn.Module):
     """
     Qwen 的多头注意力机制 (MHA)
@@ -56,7 +77,12 @@ class QwenAttention(nn.Module):
         )
 
     def _apply_rope(
-        self, q: torch.Tensor, k: torch.Tensor, position_ids: torch.Tensor
+        self,
+        q: torch.Tensor,
+        k: torch.Tensor,
+        position_ids: torch.Tensor,
+        *,
+        validate_range: bool = True,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """
         施加 RoPE
@@ -71,7 +97,12 @@ class QwenAttention(nn.Module):
         """
         if use_triton_ops():
             return apply_rope(
-                q, k, self.rotary_emb.cos_cached, self.rotary_emb.sin_cached, position_ids
+                q,
+                k,
+                self.rotary_emb.cos_cached,
+                self.rotary_emb.sin_cached,
+                position_ids,
+                validate_range=validate_range,
             )
 
         # torch 回退：非 4 维布局需先转成 apply_rotary_pos_emb 期望的
@@ -97,6 +128,9 @@ class QwenAttention(nn.Module):
         cu_seqlens: torch.Tensor | None = None,
         key_cache: torch.Tensor | None = None,
         value_cache: torch.Tensor | None = None,
+        position_ids: torch.Tensor | None = None,
+        decode_query_count: int | None = None,
+        max_prefill_query_len: int | None = None,
     ) -> tuple[torch.Tensor, tuple[torch.Tensor, torch.Tensor] | None]:
         """
         Args:
@@ -132,6 +166,9 @@ class QwenAttention(nn.Module):
                 cu_seqlens,
                 key_cache,
                 value_cache,
+                position_ids,
+                decode_query_count,
+                max_prefill_query_len,
             )
         return self._forward_traditional(hidden_states, attention_mask, past_key_value, use_cache)
 
@@ -213,6 +250,9 @@ class QwenAttention(nn.Module):
         cu_seqlens: torch.Tensor,
         key_cache: torch.Tensor,
         value_cache: torch.Tensor,
+        position_ids: torch.Tensor | None = None,
+        decode_query_count: int | None = None,
+        max_prefill_query_len: int | None = None,
     ) -> tuple[torch.Tensor, tuple[torch.Tensor, torch.Tensor] | None]:
         """Paged Attention 的 forward 实现"""
         num_tokens = hidden_states.shape[0]
@@ -230,16 +270,13 @@ class QwenAttention(nn.Module):
 
         # 4. 应用 RoPE
         # 每个 token 的绝对位置 = 所属序列的 context_len + 该 token 在序列内的偏移。
-        # 用 repeat_interleave 一次性展开，避免逐 batch、逐 token 的 Python 循环。
-        seq_lens = (cu_seqlens[1:] - cu_seqlens[:-1]).long()
-        token_seq_starts = torch.repeat_interleave(cu_seqlens[:-1].long(), seq_lens)
-        token_context_lens = torch.repeat_interleave(context_lens.long(), seq_lens)
+        # 正常情况下由模型 forward 每步算一次并传入；这里保留回退路径，便于
+        # 单独测试 attention 层。
+        if position_ids is None:
+            position_ids = build_paged_position_ids(cu_seqlens, context_lens, num_tokens)
 
-        position_ids = token_context_lens + (
-            torch.arange(num_tokens, device=hidden_states.device) - token_seq_starts
-        )
-
-        query_states, key_states = self._apply_rope(q, k, position_ids)
+        # 位置范围由 Engine 的 max_model_len 检查保证，避免每层一次 GPU 同步。
+        query_states, key_states = self._apply_rope(q, k, position_ids, validate_range=False)
         value_states = v  # [num_tokens, num_heads, head_dim]
 
         # 使用 Paged Attention 计算
@@ -256,6 +293,8 @@ class QwenAttention(nn.Module):
             cu_seqlens=cu_seqlens,
             block_size=key_cache.shape[1],  # 修改为 shape[1]（block_size）
             scale=self.scaling,
+            decode_query_count=decode_query_count,
+            max_prefill_query_len=max_prefill_query_len,
         )  # [num_tokens, num_heads, head_dim]
 
         # 重塑为 [num_tokens, hidden_size_per_partition]
