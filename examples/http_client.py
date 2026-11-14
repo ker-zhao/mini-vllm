@@ -15,15 +15,13 @@ client = openai.OpenAI(
 
 # Completion（服务端只提供 /v1/completions）
 # response = client.completions.create(
-#     model="qwen",
+#     model="qwen-1.8b",
 #     prompt="Translate to Japanese: Hello, how are you?",
-#         {"role": "user", "content": "中国的首都是什么？"},
-#     ],
 #     max_tokens=100,
 #     temperature=0.0,
 # )
 
-# print(response.choices[0].message.content)
+# print(response.choices[0].text)
 # print("#" * 60)
 
 # 流式输出

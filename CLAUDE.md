@@ -146,7 +146,7 @@ python -m minivllm.server
    - `paged_attention_naive.py`：PyTorch 参考实现（可读性优先，CPU 可跑）
    - `paged_attention_triton.py`：Triton 优化内核（prefill/decode）
 7. **triton_ops/** - 模型无关的标准 Triton 算子（纯推理，仅前向）
-   - `rms_norm.py`、`rope.py`、`swiglu.py`：对应 `layers/` 中同名 torch 实现
+   - `rms_norm.py`、`rope.py`、`swiglu.py`：对应 `layers/` 中的 torch 参考实现（`rms_norm.py`、`mlp.py` 的 SwiGLU、`rotary_embedding.py` 的 RoPE）
    - `switch.py`：`use_triton_ops()` 启用开关，由 `MINIVLLM_USE_TRITON_OPS` 控制
    - 与 `attention/` 的分工：这里放通用算子，`attention/` 放 PagedAttention 专用内核
 8. **sequence.py + sampler.py** - Request/Sequence 状态管理与采样策略（Greedy, Temperature, Top-K, Top-P）
@@ -157,9 +157,9 @@ python -m minivllm.server
    - `bootstrap.py`：`--tp-size N` 自举成 torchrun
    - Qwen1 已接入；切分逻辑归层自己所有（`tp_load_weight`），加载器通过 `collect_weight_loaders` 分发
 10. **layers/** - 可复用模型层：RMSNorm、MLP、RotaryEmbedding、GDN 注意力（Qwen3.5 使用）
-   - `RMSNorm`、`SwiGLU_MLP`、`RotaryEmbedding` 会按开关转发到 `triton_ops`，torch 实现保留作回退与对照
+   - `RMSNorm`、`SwiGLU_MLP` 会按开关转发到 `triton_ops`；`RotaryEmbedding` 本身不转发（只维护 fp32 的 inv_freq 与 cos/sin 表），Qwen1 的 RoPE Triton 分支在 `models/qwen/attention.py`，torch 实现保留作回退与对照
 11. **models/** - 模型架构实现
-   - `qwen/`: Qwen 1/2 系列
+   - `qwen/`: Qwen 1 系列（当前注册 `QWenLMHeadModel`）
    - `qwen3_5/`: Qwen 3.5 系列（GDN 注意力 + 新的 RoPE 实现，使用各自的 `Qwen3_5*` 层，不走 `triton_ops`）
    - 每个模型目录含 `model.py`、`decoder.py`、`attention.py`、`loader.py`
 12. **config.py** - 模型配置（ModelConfig、Qwen3_5Config）
@@ -210,13 +210,13 @@ MODELS: dict[str, tuple[type[BaseModel], type]] = {
   （若先转 dtype 再加载，`param.data.copy_()` 会在目标 dtype 下做转换）
 
 **Triton 算子开关**：
-- `MINIVLLM_USE_TRITON_OPS`：留空/`1`/`true` 启用（默认），`0`/`false` 禁用
+- `MINIVLLM_USE_TRITON_OPS`：留空/`1`/`true`/`yes`/`on` 启用（默认），`0`/`false`/`no`/`off` 禁用
 - 禁用或运行在 CPU 上时，`layers/` 自动回退到 torch 参考实现
 - 两条路径应保持数值等价，`tests/test_triton_ops_integration.py` 会逐 token 验证
 - 调试数值问题时，可用 `triton_ops.switch.set_triton_ops(False)` 一键回退定位
 
 **模型精度（dtype）**：
-- `load_model(dtype=None)` 时采用 config 的 `torch_dtype`（Qwen1/Qwen3.5 均为 float16）
+- `load_model(dtype=None)` 时采用 config 的 `torch_dtype`（两者默认都是 float16）。注意 Qwen3.5 checkpoint 的 `config.json` 实际用 `"dtype": "bfloat16"`，而配置类读取的是 `torch_dtype` 字段，因此当前仍按 fp16 加载；如需 bf16 要显式传 `dtype=torch.bfloat16`
 - KV cache 的 dtype 跟随模型实际 dtype（由 `Engine` 从参数读取后传给 `Scheduler`）
 - RoPE 的 `inv_freq` 与 cos/sin 表始终保持 fp32：它们是跨层共享的，
   一旦被 `Module.to(dtype)` 降精度就不可逆（见 `RotaryEmbedding._apply`）
@@ -248,8 +248,8 @@ MODELS: dict[str, tuple[type[BaseModel], type]] = {
 ## 注意事项
 
 - PagedAttention 的 block_size 必须在 prefill 和 decode 阶段保持一致
-- 使用 Triton 内核时，BLOCK_SIZE 必须是 2 的幂且 ≤ 128
-- Continuous Batching 依赖于序列的 `is_finished()` 方法正确判断完成状态
+- 使用 Triton PagedAttention 内核时，`block_size` 必须是 2 的幂（kernel 用 `tl.arange(0, block_size)`）；prefill 的 query tile `block_m` 目前固定为 32，调大需考虑 shared memory 上限
+- Continuous Batching 依赖 `Sequence.finished` 属性（由 `should_stop()` / `mark_finished()` 维护）正确判断完成状态
 - 服务器的 tokenizer 初始化必须处理好 EOS token 的默认值
 - **张量并行下模型前向只能由 `AsyncEngine` 的 worker 线程执行**：各 rank 靠
   该线程循环体第一句 `_command_tick()` 保持 lockstep，任何其它线程（如 HTTP

@@ -19,7 +19,7 @@ pre-commit run --all-files
 mini-vllm serve --model /path/to/model --device cuda
 ```
 
-Do not run slow model tests in parallel; they may load multi-gigabyte checkpoints. Use `scripts/start_server.sh` for deployment checks.
+Do not run slow model tests in parallel; they may load multi-gigabyte checkpoints. Use `scripts/start_server.sh` as a local launch example; it checks the model path and server dependencies before invoking `mini-vllm serve`.
 
 ## Coding Style & Naming Conventions
 
@@ -31,8 +31,8 @@ Pytest discovers `tests/test_*.py` and `test_*` functions. Mark resource-heavy o
 
 ## Commit & Pull Request Guidelines
 
-Use short imperative Conventional Commit-style subjects, matching repository history: `feat:`, `fix:`, `perf:`, `chore:`, or `refactor:` (Chinese detail is acceptable when consistent with the change). Keep commits focused. Pull requests should explain the behavior and rationale, link an issue when applicable, list validation commands and environment/model requirements, and include API output or screenshots when changing HTTP behavior. Run `pre-commit run --all-files` before requesting review.
+Use short imperative Conventional Commit-style subjects, matching repository history: `feat:`, `fix:`, `docs:`, `test:`, `chore:`, `refactor:`, or `build:` (Chinese detail is acceptable when consistent with the change). Keep commits focused. Pull requests should explain the behavior and rationale, link an issue when applicable, list validation commands and environment/model requirements, and include API output or screenshots when changing HTTP behavior. Run `pre-commit run --all-files` before requesting review.
 
 ## Configuration & Security
 
-Never commit model weights, API keys, `.env.local`, or machine-specific paths. Start from `.env.example`; pass model locations explicitly via `--model` or `MODEL_PATH`. Verify `block_size` consistency across prefill/decode paths and document CUDA/Triton assumptions when changing attention kernels.
+Never commit model weights, API keys, `.env.local`, or machine-specific paths. Start from `.env.example`; pass model locations explicitly via `--model` or `MINIVLLM_MODEL_PATH`. Verify `block_size` consistency across prefill/decode paths and document CUDA/Triton assumptions when changing attention kernels.
