@@ -9,7 +9,7 @@ import pytest
 import torch
 
 from minivllm.layers.rms_norm import RMSNorm
-from minivllm.triton_ops import rms_norm
+from minivllm.triton_ops import fused_add_rms_norm, rms_norm
 
 from ._helpers import assert_close
 
@@ -119,3 +119,29 @@ def test_empty_input():
     result = rms_norm(x, weight, EPS)
 
     assert result.shape == (0, 128)
+
+
+@pytest.mark.parametrize("dtype", DTYPES)
+def test_fused_add_rms_norm_matches_separate(dtype):
+    """融合 add+RMSNorm 与“先 add 再 RMSNorm”数值一致，且原地更新 residual."""
+    torch.manual_seed(0)
+    x = torch.randn(16, 2048, device="cuda", dtype=dtype)
+    residual = torch.randn(16, 2048, device="cuda", dtype=dtype)
+    weight = torch.randn(2048, device="cuda", dtype=dtype)
+
+    expected_sum = x + residual
+    expected = torch_reference(expected_sum, weight, EPS)
+
+    result, updated = fused_add_rms_norm(x.clone(), residual.clone(), weight, EPS)
+
+    assert_close(updated, expected_sum, "residual 更新")
+    assert_close(result, expected, f"融合 RMSNorm dtype={dtype}")
+
+
+def test_fused_add_rms_norm_shape_mismatch_raises():
+    x = torch.randn(4, 128, device="cuda")
+    residual = torch.randn(4, 256, device="cuda")
+    weight = torch.randn(128, device="cuda")
+
+    with pytest.raises(ValueError, match="形状不匹配"):
+        fused_add_rms_norm(x, residual, weight, EPS)

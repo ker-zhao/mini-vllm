@@ -10,12 +10,13 @@
 - :func:`swiglu`    ←→ ``minivllm.layers.mlp.SwiGLU_MLP``
 """
 
-from .rms_norm import rms_norm
+from .rms_norm import fused_add_rms_norm, rms_norm
 from .rope import apply_rope
 from .swiglu import swiglu
 
 __all__ = [
     "apply_rope",
+    "fused_add_rms_norm",
     "rms_norm",
     "swiglu",
 ]
