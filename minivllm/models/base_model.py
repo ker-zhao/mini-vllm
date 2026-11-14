@@ -67,4 +67,7 @@ class SupportsPagedForward(Protocol):
         context_lens: torch.Tensor,
         cu_seqlens: torch.Tensor,
         use_cache: bool = False,
+        last_token_logits: bool = False,
+        decode_query_count: int | None = None,
+        max_prefill_query_len: int | None = None,
     ) -> tuple[torch.Tensor, PastKeyValues | None]: ...

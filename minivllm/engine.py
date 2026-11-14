@@ -75,6 +75,17 @@ class Engine:
             )
             config = dataclasses.replace(config, enable_paged_attention=False)
 
+        # Paged 路径的 RoPE 不再逐层做 position 越界检查，这里一次性保证
+        # 允许的最长上下文不会超出模型的 cos/sin 表。
+        if config.enable_paged_attention:
+            model_cfg = model_config if model_config is not None else getattr(model, "config", None)
+            max_positions = getattr(model_cfg, "max_position_embeddings", None)
+            if max_positions is not None and config.max_model_len > max_positions:
+                raise ValueError(
+                    f"max_model_len={config.max_model_len} 超过模型的 "
+                    f"max_position_embeddings={max_positions}"
+                )
+
         # KV cache 的 dtype 必须跟随模型实际 dtype（load_model 可能被显式指定）
         model_dtype = next(model.parameters(), torch.empty(0)).dtype
         self.scheduler = Scheduler(

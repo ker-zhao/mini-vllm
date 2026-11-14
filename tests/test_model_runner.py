@@ -5,6 +5,7 @@ import torch
 
 from minivllm.model_runner import ModelRunner, ModelRunnerOutput
 from minivllm.models.base_model import BaseModel
+from minivllm.sampler import Sampler
 from minivllm.scheduler import ScheduledRequest, SchedulerOutput
 from minivllm.sequence import GenerationRequest, Sequence
 
@@ -397,6 +398,15 @@ def test_logprob_values(model_runner):
     # Log 概率应该在合理范围内（不会是 -inf 或 nan）
     assert not torch.isnan(torch.tensor(output.logprobs["req-1"]))
     assert not torch.isinf(torch.tensor(output.logprobs["req-1"]))
+
+
+def test_greedy_sample_batch_matches_per_row():
+    """批量 greedy 与逐行 greedy 必须选出完全相同的 token。"""
+    generator = torch.Generator().manual_seed(0)
+    logits = torch.randn(6, 1000, generator=generator)
+    batch_tokens = Sampler.greedy_sample_batch(logits)
+    row_tokens = torch.tensor([Sampler.greedy_sample(row) for row in logits])
+    assert torch.equal(batch_tokens, row_tokens)
 
 
 if __name__ == "__main__":

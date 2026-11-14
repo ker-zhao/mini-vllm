@@ -21,6 +21,11 @@ class Sampler:
         return int(logits.float().argmax().item())
 
     @staticmethod
+    def greedy_sample_batch(logits: torch.Tensor) -> torch.Tensor:
+        """批量贪心采样，返回 ``[batch]`` 的 token id（不触发同步）。"""
+        return logits.argmax(dim=-1)
+
+    @staticmethod
     def temperature_sample(logits: torch.Tensor, temperature: float = 1.0) -> int:
         """
         温度采样

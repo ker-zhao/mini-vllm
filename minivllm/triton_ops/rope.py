@@ -107,6 +107,8 @@ def apply_rope(
     cos_table: torch.Tensor,
     sin_table: torch.Tensor,
     position_ids: torch.Tensor,
+    *,
+    validate_range: bool = True,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """
     对 q、k 施加 RoPE（**原地修改**）
@@ -118,6 +120,8 @@ def apply_rope(
         cos_table: [max_position, head_dim] fp32
         sin_table: [max_position, head_dim] fp32
         position_ids: 与 q 前导维度对应，``[num_tokens]`` 或 ``[batch, seq]``
+        validate_range: 是否用 ``position_ids.max()`` 校验越界。生产路径可由
+            调用方保证位置范围，关闭后避免每层一次 GPU→CPU 同步。
 
     Returns:
         (q, k)：与输入是同一批张量（原地修改后返回，便于链式调用）
@@ -148,10 +152,11 @@ def apply_rope(
 
     position_ids = position_ids.to(device=q.device, dtype=torch.int64).reshape(num_batch, num_seq)
 
-    max_position = cos_table.shape[0]
-    max_id = int(position_ids.max())
-    if max_id >= max_position:
-        raise ValueError(f"位置 {max_id} 超出 cos/sin 表范围 (max_position={max_position})")
+    if validate_range:
+        max_position = cos_table.shape[0]
+        max_id = int(position_ids.max())
+        if max_id >= max_position:
+            raise ValueError(f"位置 {max_id} 超出 cos/sin 表范围 (max_position={max_position})")
 
     _, _, _, stride_q_b, stride_q_h, stride_q_s = _layout(q)
     _, _, _, stride_k_b, stride_k_h, stride_k_s = _layout(k)
