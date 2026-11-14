@@ -6,6 +6,7 @@ __pycache__/
 
 *.pth
 .claude
+.worktreeinclude
 /.coverage
 
 # 环境配置文件
