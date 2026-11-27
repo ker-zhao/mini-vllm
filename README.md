@@ -2,6 +2,7 @@
 
 A lightweight LLM inference engine built from scratch — Continuous Batching, PagedAttention, Triton kernels, and an OpenAI-compatible HTTP API.
 
+[![CI](https://github.com/ker-zhao/mini-vllm/actions/workflows/ci.yml/badge.svg)](https://github.com/ker-zhao/mini-vllm/actions/workflows/ci.yml)
 [![Python 3.12](https://img.shields.io/badge/python-3.12-blue.svg)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![API: OpenAI-compatible](https://img.shields.io/badge/API-OpenAI--compatible-purple.svg)](#quick-start)
@@ -95,6 +96,10 @@ pre-commit run --all-files  # required before committing
 ```
 
 See [`docs/guide.md`](docs/guide.md) for a guided reading path through the source, Triton kernels, tensor parallelism, and API details. Development conventions live in [`CLAUDE.md`](CLAUDE.md) and [`AGENTS.md`](AGENTS.md).
+
+## Contributing
+
+Contributions are welcome. See [`CONTRIBUTING.md`](CONTRIBUTING.md) for setup, tests, and pull-request expectations. Please report security issues privately as described in [`SECURITY.md`](SECURITY.md).
 
 ## License
 
