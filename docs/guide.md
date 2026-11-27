@@ -156,3 +156,21 @@ Verification:
 
 - **`n` must be 1.** Batch prompts (`prompt` as a list) are supported for non-streaming requests only.
 - **Full request schema:** see `/docs` for every parameter and its default.
+
+
+## Development
+
+```bash
+pytest -m "not slow"        # fast suite, no model weights
+pytest tests/               # full suite (loads multi-GB checkpoints)
+ruff check . && ruff format .
+mypy .
+pre-commit run --all-files  # required before committing
+```
+
+See [`docs/guide.md`](docs/guide.md) for a guided reading path through the source, Triton kernels, tensor parallelism, and API details. Development conventions live in [`CLAUDE.md`](CLAUDE.md) and [`AGENTS.md`](AGENTS.md).
+
+
+## Contributing
+
+Contributions are welcome. See [`CONTRIBUTING.md`](CONTRIBUTING.md) for setup, tests, and pull-request expectations. Please report security issues privately as described in [`SECURITY.md`](SECURITY.md).
