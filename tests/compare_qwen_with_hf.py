@@ -32,9 +32,6 @@ Qwen-1.8B 模型对比测试脚本
 
     /path/to/qwen_venv/bin/python tests/compare_qwen_with_hf.py
 
-例如：
-    /home/ker/code/Learn_AI_Infra/week5/llm/.venv_qwen/bin/python tests/compare_qwen_with_hf.py
-
 方法 2：在当前环境中运行
 ~~~~~~~~~~~~~~~~~~~~~~
 先安装依赖（可能与其他包冲突）：
