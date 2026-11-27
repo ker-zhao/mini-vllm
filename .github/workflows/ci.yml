@@ -35,6 +35,11 @@ jobs:
       - name: Install dependencies (CPU PyTorch)
         run: uv pip install --python .venv/bin/python --torch-backend cpu -e ".[dev,test,server]"
 
+      # The package imports Triton at module load; the CPU PyTorch wheel does not
+      # ship it, so install the standalone wheel for the CPU test run.
+      - name: Install Triton for CPU test imports
+        run: uv pip install --python .venv/bin/python "triton==3.9.0"
+
       - name: Ruff check
         run: .venv/bin/ruff check .
 
